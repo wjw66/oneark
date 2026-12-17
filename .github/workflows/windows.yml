@@ -2,7 +2,7 @@ name: Windows source build
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'verify/**']
   workflow_dispatch:
 
 permissions:
@@ -22,3 +22,5 @@ jobs:
       - run: pnpm.cmd run build
       - run: node --test tests/desktop/favorites.test.mjs
       - run: pnpm.cmd run test:vue
+      - run: node tests/smoke/desktop-restart.cjs
+      - run: pnpm.cmd run test:window
