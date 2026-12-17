@@ -1,11 +1,10 @@
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs'),
-  os = require('node:os'),
   path = require('node:path');
 const assert = require('node:assert/strict');
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-smoke-'));
-process.env.ONEARK_HOME = home;
-app.setPath('userData', home);
+const home = process.env.ONEARK_HOME;
+assert.ok(home, 'Launch through workbench-runner.cjs');
+app.setPath('userData', path.join(home, 'electron'));
 const { WorkspaceStore } = require('../../dist/core/workspace/store');
 const { readFavorites } = require('../../dist/core/modules/favorites/store');
 const { registerIpcHandlers } = require('../../dist/desktop/ipc');
@@ -222,5 +221,4 @@ app
 app.on('quit', () => {
   clearTimeout(watchdog);
   store.close();
-  fs.rmSync(home, { recursive: true, force: true });
 });
