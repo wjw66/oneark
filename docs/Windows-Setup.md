@@ -51,7 +51,7 @@ git -C $vault commit -m "同步 OneArk 工作状态"
 git -C $vault push
 ```
 
-收藏文件在首次收藏后生成，没有该文件时跳过对应的 `git add`。本机快照与 Git 相同时无需重新提交。
+收藏文件在首次收藏后生成，没有该文件时跳过对应的 `git add`。本机快照与 Git 相同时无需重新提交。知识库文档、随手记原文和附件按各自路径提交，方便在另一台电脑打开原文件。
 
 **换到另一台电脑时**，先拉取，再导入，然后启动 OneArk。首次导入请使用新克隆的知识库目录，在 OneArk 首次打开它之前执行：
 
@@ -62,7 +62,7 @@ node dist/cli/index.js $vault import-state --apply
 pnpm.cmd exec electron . --vault $vault
 ```
 
-Mac 使用相同的 Node 和 Git 命令，Shell 变量改为 `vault="/path/to/example-vault"`。两台电脑按先后顺序接力。如果本机还有未导出的业务修改，导入会停下并保留数据。已应用的业务库更新前会留本机备份，搜索索引由 OneArk 重建。日常同步的对象是快照文件，运行中的 `.ark/data.db`、WAL 和本机索引留在本地。
+Mac 使用相同的 Node 和 Git 命令，Shell 变量改为 `vault="/path/to/example-vault"`。两台电脑按先后顺序接力。应用打开后可能写入扫描状态，每次换电脑前都先退出并导出。如果本机还有未导出的数据库变动，导入会停下并保留数据。业务库更新前会留本机备份，搜索索引由 OneArk 重建。日常同步的对象是快照文件，运行中的 `.ark/data.db`、WAL 和本机索引留在本地。
 
 ## 验证本次编译
 

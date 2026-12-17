@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { WorkspaceStore } = require('../../dist/core/workspace/store');
@@ -14,6 +16,43 @@ function copySnapshot(from, to) {
   fs.mkdirSync(path.join(to, folder), { recursive: true });
   fs.copyFileSync(path.join(from, folder, 'workspace.snapshot'), path.join(to, folder, 'workspace.snapshot'));
 }
+
+test('the Windows guide commands transfer state using Git', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-git-transfer-'));
+  const remote = path.join(root, '远程仓库.git');
+  const source = path.join(root, '电脑一');
+  const target = path.join(root, '电脑二');
+  const cli = new URL('../../dist/cli/index.js', import.meta.url);
+  const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const commit = (cwd, message) => git(cwd, '-c', 'user.name=OneArk CI', '-c', 'user.email=oneark@example.invalid', 'commit', '-m', message);
+  const snapshot = '.oneark-state/workspace.snapshot';
+  const run = (vault, ...args) => execFileSync(process.execPath, [
+    fileURLToPath(cli), vault, ...args,
+  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const store = new WorkspaceStore();
+  try {
+    git(root, 'init', '--bare', '--initial-branch=main', remote);
+    git(root, 'clone', remote, source);
+    fs.writeFileSync(path.join(source, '资料.md'), '# 共享资料\n');
+    store.open(source);
+    store.createTodo({ title: '实际 Git 交接' });
+    store.close();
+    run(source, 'export-state');
+    git(source, 'add', '--', snapshot, '资料.md');
+    commit(source, 'Save workspace state');
+    git(source, 'push', 'origin', 'main');
+
+    git(root, 'clone', remote, target);
+    assert.ok(!fs.existsSync(path.join(target, '.ark')));
+    run(target, 'import-state', '--apply');
+    store.open(target);
+    assert.ok(store.getWorkbenchSnapshot().todos.some(item => item.title === '实际 Git 交接'));
+    store.close();
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
 
 test('Git state moves a task and read history between two closed vaults', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-git-state-'));
