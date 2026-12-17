@@ -11,6 +11,8 @@ import type {
 } from '../contracts';
 import { dialog, ipcMain, shell } from 'electron';
 import { StorageError } from './storage/data-db';
+import { FavoriteStoreError, readFavorites, writeFavorites } from '../core/modules/favorites/store';
+import type { FavoriteSnapshot } from '../contracts/favorites';
 import type { WorkspaceStore } from './storage/workspace-store';
 import {
   fail,
@@ -68,7 +70,8 @@ export interface IpcRuntimeContext {
 }
 
 function errorResponse(err: unknown, fallbackCode: string) {
-  if (err instanceof StorageError || err instanceof UiSecurityError || err instanceof ExternalOpenError) {
+  if (err instanceof StorageError || err instanceof UiSecurityError || err instanceof ExternalOpenError
+      || err instanceof FavoriteStoreError) {
     return fail(err.code, err.message);
   }
   return fail(fallbackCode, err instanceof Error ? err.message : String(err));
@@ -103,6 +106,11 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
       }
     });
   }
+  scoped('favorites:list', () => ok(readFavorites(ctx.store.getVaultPath())));
+  scoped<FavoriteSnapshot>('favorites:save', (_event, input) => {
+    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法修改收藏');
+    return ok(writeFavorites(ctx.store.getVaultPath(), input));
+  });
   ipcMain.handle('app:get-state', () => {
     const payload: AppStatePayload = {
       config: ctx.getConfig(),

@@ -6,6 +6,8 @@ export const ICON_PATHS: Record<string, string> = {
   goal: 'M20 12a8 8 0 1 1-8-8M16 12a4 4 0 1 1-4-4M12 12l8-8m-3 3V3l3-2v4h3l-2 2z',
   book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
   star: 'M12 2q1 9 10 10-9 1-10 10-1-9-10-10Q11 11 12 2',
+  bookmark: 'M6 4h12v16l-6-4-6 4z',
+  link: 'M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m0 12-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 1',
   file: 'M5 3h9l5 5v13H5ZM14 3v6h5M8 13h8M8 17h5',
   search: 'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6',
   plus: 'M12 4v16M4 12h16',

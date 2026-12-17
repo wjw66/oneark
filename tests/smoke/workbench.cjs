@@ -7,10 +7,11 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-smoke-'));
 process.env.ONEARK_HOME = home;
 app.setPath('userData', home);
 const { WorkspaceStore } = require('../../dist/core/workspace/store');
+const { readFavorites } = require('../../dist/core/modules/favorites/store');
 const { registerIpcHandlers } = require('../../dist/desktop/ipc');
 const { getDefaultConfig } = require('../../dist/desktop/config');
 const store = new WorkspaceStore();
-const vault = path.join(home, 'vault');
+const vault = path.join(home, '收藏测试库');
 fs.mkdirSync(vault);
 const checklist = fs.readFileSync(path.join(__dirname, 'reader-checklist.md'), 'utf8');
 const basics = fs.readFileSync(path.join(__dirname, 'reader-basics.md'), 'utf8');
@@ -131,6 +132,9 @@ async function verify() {
   await win.loadFile(path.resolve(__dirname, '../../dist/renderer/index.html'));
   await click('#filelist .file');
   await wait("document.body.innerText.includes('reader-check-482')");
+  await wait("document.querySelector('.workspace .favorite-toggle:enabled')");
+  await click('.workspace .favorite-toggle');
+  await wait("document.querySelector('.workspace .favorite-toggle[aria-pressed=true]')");
   await wait("document.querySelectorAll('.md-mermaid-canvas > svg').length === 5 && document.querySelectorAll('.md-mermaid.failed').length === 1");
   for (const tone of ['mist', 'ink', 'pine']) {
     await click(`.reader-paper [data-tone-choice="${tone}"]`);
@@ -161,6 +165,19 @@ async function verify() {
   await wait("!document.querySelector('.reading-panel:popover-open') && document.querySelector('.reader-paper')");
   await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
   await click('#quickBtn');
+  await click('#modal .head > .btn');
+  await wait("document.querySelector('#favorite-url')");
+  await run(`(() => {
+    const field = document.querySelector('#favorite-url');
+    field.value = 'https://example.org/onboarding';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('#favorite-link-form').requestSubmit();
+  })()`);
+  await wait("!document.querySelector('#modal[open]')");
+  await click('#nav button[title="收藏夹"]');
+  await wait("document.querySelector('.favorites-list')?.children.length === 2");
+  await click('#nav button:nth-of-type(1)');
+  await click('#quickBtn');
   await submit('capture-smoke');
   await click('.actions .link');
   await submit('task-smoke');
@@ -175,6 +192,8 @@ async function verify() {
   await wait("document.querySelector('#lookup input')===document.activeElement");
   store.close();
   store.open(vault);
+  assert.equal(readFavorites(vault).items.find(item => item.kind === 'document')?.relPath, 'reference.md');
+  assert.equal(readFavorites(vault).items.find(item => item.kind === 'url')?.url, 'https://example.org/onboarding');
   assert.equal(store.searchWorkbench('capture-smoke').docs.length, 1);
   assert.equal(store.getDataDb().listTodos()[0].title, 'task-smoke');
   assert.deepEqual(errors, []);

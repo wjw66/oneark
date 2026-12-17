@@ -4,6 +4,8 @@ OneArk 是基于 Electron、Vue 和 TypeScript 的本地个人工作台。支持
 
 ## 开发
 
+[Windows 编译与运行](docs/Windows-Setup.md)包含 Windows 环境、编译和启动命令。
+
 使用 Node.js 22 或更新版本以及 pnpm。
 
 ```sh

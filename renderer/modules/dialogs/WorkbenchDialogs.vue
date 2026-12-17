@@ -13,6 +13,7 @@ const {
     confirmEmptyTrash, handleToggleTodo, quickKind, quickDraft, quickUrlDraft, quickTitleDraft,
     quickFilePaths, quickError, quickSaving, quickDropHover, setQuickKind, handlePickCaptureFiles,
     onQuickFileDrop, removeQuickFilePath, basenameOf, submitQuickNote,
+    favorites, favoriteUrlDraft, favoriteTitleDraft, openFavoriteLink, submitFavoriteLink,
 } = props.model;
 </script>
 
@@ -52,6 +53,9 @@ const {
               @click="setQuickKind('file')"
             >{{ tr('capture.tabFile') }}</button>
           </div>
+          <button type="button" class="btn" :disabled="!favorites.canWrite.value" @click="openFavoriteLink()">
+            {{ locale === 'en-US' ? 'Save link' : '收藏网址' }}
+          </button>
         </div>
         <form id="compose" @submit.prevent="submitQuickNote">
           <div v-if="quickError" class="capture-error-bar" role="alert">
@@ -109,6 +113,20 @@ const {
             <button type="submit" class="btn primary" :disabled="quickSaving">
               {{ quickSaving ? tr('capture.saving') : tr('btn.saveInbox') }}
             </button>
+          </div>
+        </form>
+      </template>
+
+      <template v-else-if="modalKind === 'favoriteLink'">
+        <div class="head"><h2 id="modalTitle">{{ locale === 'en-US' ? 'Save link' : '收藏网址' }}</h2></div>
+        <form id="favorite-link-form" @submit.prevent="submitFavoriteLink">
+          <label for="favorite-url">{{ locale === 'en-US' ? 'URL' : '网址' }}</label>
+          <input id="favorite-url" v-model="favoriteUrlDraft" type="text" required maxlength="4096" placeholder="https://" />
+          <label for="favorite-title">{{ tr('capture.titleOptional') }}</label>
+          <input id="favorite-title" v-model="favoriteTitleDraft" type="text" maxlength="240" />
+          <div class="foot">
+            <button type="button" class="btn" @click="closeModal()">{{ tr('btn.close') }}</button>
+            <button type="submit" class="btn primary" :disabled="!favorites.canWrite.value">{{ locale === 'en-US' ? 'Save' : '保存' }}</button>
           </div>
         </form>
       </template>

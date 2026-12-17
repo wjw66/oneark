@@ -26,6 +26,7 @@ export interface PageEntry {
 
 export type ModalKind =
   | 'quick'
+  | 'favoriteLink'
   | 'newTask'
   | 'question'
   | 'taskDetail'

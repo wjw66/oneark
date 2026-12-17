@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { FavoriteSnapshot } from '../contracts/favorites';
 import type {
   ApiResponse,
   AppConfig,
@@ -64,6 +65,10 @@ function command(channel: string, data?: unknown, requestId?: string) {
 }
 
 const onearkBridge = {
+  favorites: {
+    list: (): Promise<ApiResponse<FavoriteSnapshot>> => command('favorites:list'),
+    save: (input: FavoriteSnapshot): Promise<ApiResponse<FavoriteSnapshot>> => command('favorites:save', input),
+  },
   app: {
     getState: (): Promise<ApiResponse<AppStatePayload>> => ipcRenderer.invoke('app:get-state'),
     updatePreferences: (patch: PreferencesPatch): Promise<ApiResponse<AppConfig>> =>

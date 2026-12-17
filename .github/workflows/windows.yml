@@ -1,0 +1,24 @@
+name: Windows source build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm.cmd install --global pnpm@11.28.5
+      - run: pnpm.cmd install --frozen-lockfile
+      - run: pnpm.cmd run typecheck
+      - run: pnpm.cmd run build
+      - run: node --test tests/desktop/favorites.test.mjs
+      - run: pnpm.cmd run test:vue

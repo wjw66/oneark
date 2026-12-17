@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FavoritesWorkspace from './modules/favorites/FavoritesWorkspace.vue';
 import ActivityWorkspace from './components/ActivityWorkspace.vue';
 import FilesWorkspace from './components/FilesWorkspace.vue';
 import ImageLightbox from './components/ImageLightbox.vue';
@@ -31,7 +32,7 @@ const {
     openDocByRelPath, openReaderImageLightbox, handleScanHandoffInbox, handleImportHandoff,
     handleDecideReviewProposal, handleRollbackReviewProposal, handleAnswerPromptCard,
     handleUpdateCaptureDigestStatus, handleConvertCaptureToTodo, todayView, searchOverlay, focusView,
-    workbenchDialogs, navigationRail,
+    workbenchDialogs, navigationRail, favorites, openFavorite, openFavoriteLink,
 } = useWorkbench();
 </script>
 
@@ -123,6 +124,18 @@ const {
         </TasksWorkspace>
       </template>
 
+      <FavoritesWorkspace v-else-if="activePrimaryView === 'favorites'" :model="favorites" :locale="locale"
+        :workspace-id="workspace?.workspaceId" @add-link="openFavoriteLink" @open="openFavorite">
+        <template #leading>
+          <button id="hamb" class="tiny" aria-label="Navigation" @click="menuOpen = !menuOpen">
+            <i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path :d="ICON_PATHS.menu" /></svg></i>
+          </button>
+          <button v-if="sidebarHidden" class="sidebar-reopen-btn" :aria-label="tr('sidebar.show')" @click="toggleSidebarVisibility">
+            <i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path :d="ICON_PATHS.sidebar" /></svg></i>
+          </button>
+        </template>
+      </FavoritesWorkspace>
+
       <template v-else-if="activePrimaryView === 'files'">
         <div v-if="loading" class="card">Loading local SQLite dual-DB…</div>
         <FilesWorkspace
@@ -133,6 +146,7 @@ const {
           :is-demo="isDemo"
           :rescanning="rescanning"
           :initial-folder-path="filesInitialFolder"
+          :favorites="favorites"
           @rescan="handleRescan"
           @open-fullscreen="(doc, terms, point) => openDoc(doc, { highlightTerms: terms, point })"
           @mark-read-state="setDocReadState"

@@ -86,6 +86,14 @@ const {
           <i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path :d="ICON_PATHS.book" /></svg></i>
           <span class="nav-label">{{ tr('nav.memory') }}</span>
         </button>
+        <button
+          :class="{ active: activePrimaryView === 'favorites' && !currentPage }"
+          :title="locale === 'en-US' ? 'Favorites' : '收藏夹'"
+          @click="switchPrimaryView('favorites')"
+        >
+          <i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path :d="ICON_PATHS.bookmark" /></svg></i>
+          <span class="nav-label">{{ locale === 'en-US' ? 'Favorites' : '收藏夹' }}</span>
+        </button>
 
         <template v-if="showAssistantNav">
           <label>{{ tr('nav.section.assistant') }}</label>

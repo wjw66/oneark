@@ -1,0 +1,105 @@
+import { computed, ref, watch, type Ref } from 'vue';
+import { favoriteUrl, type Favorite, type FavoriteSnapshot } from '../../../contracts/favorites';
+import type { LocaleCode, WorkbenchDoc, WorkspaceHealth } from '../../../contracts';
+
+export function matchesFavoriteDoc(item: Favorite, doc: WorkbenchDoc): boolean {
+  return item.kind === 'document' && (item.assetId === doc.assetId || item.relPath === doc.relPath);
+}
+
+export function useFavorites(
+  workspace: Readonly<Ref<WorkspaceHealth | null>>,
+  locale: Readonly<Ref<LocaleCode>>,
+  notify: (message: string, opts?: { tone?: 'error' | 'info' }) => void,
+) {
+  const state = ref<FavoriteSnapshot | null>(null);
+  const saving = ref(false);
+  const error = ref('');
+  const canWrite = computed(() => Boolean(state.value && workspace.value && !workspace.value.readOnly && !saving.value));
+  const en = () => locale.value === 'en-US';
+  const workspaceId = () => workspace.value?.workspaceId;
+  let request = 0;
+
+  async function refresh(): Promise<void> {
+    const bridge = window.oneark?.favorites;
+    if (!bridge || !workspaceId() || saving.value) return;
+    const generation = ++request;
+    try {
+      const result = await bridge.list();
+      if (generation !== request) return;
+      state.value = result.isSuccess ? result.data : null;
+      error.value = result.isSuccess ? '' : result.errorMsg;
+    } catch {
+      if (generation !== request) return;
+      state.value = null;
+      error.value = en() ? 'Could not load favorites.' : '无法读取收藏夹';
+    }
+  }
+
+  watch(workspaceId, () => {
+    request++;
+    state.value = null;
+    error.value = '';
+    saving.value = false;
+    void refresh();
+  }, { immediate: true });
+
+  async function save(change: (draft: FavoriteSnapshot) => void): Promise<boolean> {
+    const bridge = window.oneark?.favorites;
+    if (!bridge || !canWrite.value || !state.value) return false;
+    const generation = ++request;
+    const draft: FavoriteSnapshot = JSON.parse(JSON.stringify(state.value));
+    saving.value = true;
+    try {
+      change(draft);
+      // Form edits can insert Vue proxies after the draft was copied.
+      const result = await bridge.save(JSON.parse(JSON.stringify(draft)) as FavoriteSnapshot);
+      if (generation !== request) return false;
+      if (!result.isSuccess || !result.data) throw new Error(result.errorMsg);
+      state.value = result.data;
+      error.value = '';
+      return true;
+    } catch (cause) {
+      if (generation !== request) return false;
+      error.value = cause instanceof Error ? cause.message : en() ? 'Could not save favorites.' : '无法保存收藏';
+      notify(error.value, { tone: 'error' });
+      return false;
+    } finally {
+      if (generation === request) saving.value = false;
+    }
+  }
+
+  async function saveLink(raw: string, title: string, folderId: string | null): Promise<boolean> {
+    let url: string;
+    try { url = favoriteUrl(raw); } catch {
+      notify(en() ? 'Enter a valid HTTP or HTTPS URL.' : '请输入有效的 HTTP 或 HTTPS 网址', { tone: 'error' });
+      return false;
+    }
+    if (state.value?.items.some(item => item.kind === 'url' && item.url === url)) {
+      notify(en() ? 'Already in favorites.' : '这个网址已收藏');
+      return true;
+    }
+    return save(draft => draft.items.push({
+      id: crypto.randomUUID(), kind: 'url', url, folderId, title: title.trim() || new URL(url).hostname,
+      tags: [], note: '', createdAt: new Date().toISOString(),
+    }));
+  }
+
+  async function toggleDocument(doc: WorkbenchDoc): Promise<void> {
+    const existing = state.value?.items.find(item => matchesFavoriteDoc(item, doc));
+    if (await save(draft => {
+      if (existing) {
+        draft.items = draft.items.filter(item => item.id !== existing.id);
+        return;
+      }
+      draft.items.unshift({
+        id: crypto.randomUUID(), kind: 'document', relPath: doc.relPath, assetId: doc.assetId,
+        title: doc.title.slice(0, 240), folderId: null, tags: [], note: '', createdAt: new Date().toISOString(),
+      });
+    })) {
+      notify(existing ? (en() ? 'Removed from favorites.' : '已取消收藏')
+        : (en() ? 'Saved to Uncategorized.' : '已收藏到「未分类」'));
+    }
+  }
+
+  return { state, canWrite, saving, error, refresh, save, saveLink, toggleDocument };
+}

@@ -21,7 +21,7 @@ const electron = {
   ipcRenderer: {
     on: (channel, fn) => events.set(channel, fn),
     removeListener: noop,
-    invoke: async (channel, ...args) => structuredClone(await handlers.get(channel)({}, ...args)),
+    invoke: async (channel, ...args) => structuredClone(await handlers.get(channel)({}, ...structuredClone(args))),
   },
   contextBridge: {
     exposeInMainWorld: (name, api) => {
@@ -261,6 +261,19 @@ try {
   assert.equal(store.getDataDb().listTodos()[0].title, 'task-smoke');
   const nav = () => id('nav').children.filter((n) => n.type === 'button');
   for (const i of [1, 2, 3, 4, 0]) await click(nav()[i]);
+  await click(id('quickBtn'));
+  await click(find(n => n.type === 'button' && n.text === '收藏网址'));
+  const favoriteUrl = id('favorite-url');
+  favoriteUrl.value = 'https://example.org/onboarding#tools';
+  favoriteUrl.listeners.input({ target: favoriteUrl });
+  await nextTick();
+  await id('favorite-link-form').props.onSubmit({ preventDefault: noop });
+  await settle();
+  assert.equal(id('modal').open, false);
+  const favoriteNav = () => nav().find(n => n.props.title === '收藏夹');
+  await click(favoriteNav());
+  assert.ok(find(n => n.text === 'https://example.org/onboarding#tools'));
+  await click(nav()[0]);
   await click(id('searchBtn'));
   assert.ok(id('lookup'));
   await click(id('searchBtn'));
@@ -279,6 +292,11 @@ try {
   }));
   await openSample();
   assert.ok(find((n) => n.props.innerHTML?.includes('reader-check-482')));
+  await click(find(n => n.props.class === 'btn favorite-toggle'));
+  assert.equal(find(n => n.props.class === 'btn favorite-toggle').props['aria-pressed'], true);
+  const savedFavorites = JSON.parse(readFileSync(resolve(root, '.oneark-favorites.json'), 'utf8'));
+  assert.equal(savedFavorites.items.length, 2);
+  assert.equal(savedFavorites.items.find(n => n.kind === 'document').relPath, 'sample.md');
   const swatch = tone => find(n => n.props['data-tone-choice'] === tone);
   const reader = () => find(n => n.props['data-reading-tone']);
   assert.equal(reader().props['data-reading-tone'], 'pine');
@@ -437,6 +455,45 @@ try {
     await form.props.onSubmit({ preventDefault: noop });
     await settle();
   };
+  const submitFavoriteForm = async name => {
+    assert.ok(id(name)?.props.onSubmit);
+    await id(name).props.onSubmit({ preventDefault: noop });
+    await settle();
+    assert.equal(id(name), undefined);
+  };
+  await click(favoriteNav());
+  await click(button('新建文件夹'));
+  await fillInput(id('favorite-folder-name'), '入职资料');
+  await fillInput(id('favorite-folder-purpose'), '完成首次工作准备');
+  await submitFavoriteForm('favorite-folder-form');
+  await click(button('新建子文件夹'));
+  await fillInput(id('favorite-folder-name'), '开发环境');
+  await fillInput(id('favorite-folder-purpose'), '按顺序安装并验证工具');
+  await submitFavoriteForm('favorite-folder-form');
+  assert.ok(find(n => n.text === '按顺序安装并验证工具'));
+  const folderData = (await window.oneark.favorites.list()).data;
+  const parentFolder = folderData.folders.find(folder => folder.title === '入职资料');
+  const toolFolder = folderData.folders.find(folder => folder.title === '开发环境');
+  assert.equal(toolFolder.parentId, parentFolder.id);
+  assert.equal(toolFolder.purpose, '按顺序安装并验证工具');
+  await click(find(n => n.props['aria-label'] === '折叠 入职资料'));
+  assert.equal(find(n => n.props.title === '入职资料 / 开发环境'), undefined);
+  await click(find(n => n.props['aria-label'] === '展开 入职资料'));
+  assert.ok(find(n => n.props.title === '入职资料 / 开发环境'));
+
+  await click(find(n => n.props.class === 'favorites-folder' && n.children.some(c => c.text === '未分类')));
+  for (const note of ['先核对工具列表', '再运行本地示例']) {
+    await click(button('整理'));
+    const editor = id('favorite-item-form');
+    await chooseOption(firstControl(editor, 'select'), toolFolder.id);
+    await fillInput(firstControl(editor, 'textarea'), note);
+    await submitFavoriteForm('favorite-item-form');
+  }
+  await click(find(n => n.props.title === '入职资料 / 开发环境'));
+  assert.ok(find(n => n.text === '先核对工具列表'));
+  const beforeOrder = (await window.oneark.favorites.list()).data.items.map(item => item.id);
+  await click(find(n => n.props['aria-label'] === '上移' && n.props.disabled === false));
+  assert.deepEqual((await window.oneark.favorites.list()).data.items.map(item => item.id), beforeOrder.reverse());
   await click(nav()[0]);
   await click(button('查看进展　›'));
   const newTitle = '目标页面验收';

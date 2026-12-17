@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FavoriteButton from '../favorites/FavoriteButton.vue';
 import { nextTick, ref, watch } from 'vue';
 import ReadingOutline from './ReadingOutline.vue';
 import ReadingTools from './ReadingTools.vue';
@@ -100,6 +101,8 @@ async function showHeader() {
           <small v-else-if="currentPage.kind === 'document' && isPdfDoc && currentDoc">
             {{ currentDoc.title }} · {{ tr('reader.pdfPreview') }}
           </small>
+          <FavoriteButton v-if="currentPage.kind === 'document' && currentDoc && props.model.favorites"
+            :doc="currentDoc" :locale="locale" :model="props.model.favorites" />
           <button
             v-if="currentPage.kind === 'document' && currentDoc"
             class="btn"

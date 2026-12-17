@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FavoriteButton from '../modules/favorites/FavoriteButton.vue';
+import type { useFavorites } from '../modules/favorites/useFavorites';
 import ReadingTools from '../modules/reader/ReadingTools.vue';
 import { keepReadingPosition, layout, readingPoint, type ReadingPoint, readingStyle, scrollBehavior, scrollToReadingTarget, useReadingProgress } from '../modules/reader/readingLayout';
 import MarkdownHeader from '../modules/reader/MarkdownHeader.vue';
@@ -33,6 +35,7 @@ type TimeWindow = 'all' | 'today' | '7d' | '30d';
 type SortMode = 'mtime' | 'added' | 'name' | 'unread';
 
 const props = defineProps<{
+  favorites?: ReturnType<typeof useFavorites>;
   docs: WorkbenchDoc[];
   containers: DirectoryContainer[];
   locale: LocaleCode;
@@ -959,6 +962,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
           <div class="files-reader-actions">
             <ReadingTools v-if="isMarkdownDoc" :key="activeDoc.assetId" inline :locale="locale"
               :headings="parsedMarkdown?.headings ?? []" :active="inlineHeading" @jump="jumpInline" />
+            <FavoriteButton v-if="props.favorites" :doc="activeDoc" :model="props.favorites" :locale="locale" />
             <button type="button" class="btn" @click="copyRelPath(activeDoc.relPath)">
               {{ tr('files.copyPath') }}
             </button>

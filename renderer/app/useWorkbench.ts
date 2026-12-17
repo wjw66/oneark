@@ -3,6 +3,8 @@ import { useSearch } from '../modules/search/useSearch';
 import { useTasks } from '../modules/tasks/useTasks';
 import { useCapture } from '../modules/capture/useCapture';
 import { useFileFilters } from '../modules/files/useFileFilters';
+import { matchesFavoriteDoc, useFavorites } from '../modules/favorites/useFavorites';
+import type { Favorite } from '../../contracts/favorites';
 import { useBriefs } from '../modules/briefs/useBriefs';
 import { useMemory } from '../modules/memory/useMemory';
 import { useReviews } from '../modules/reviews/useReviews';
@@ -58,7 +60,7 @@ export function useWorkbench() {
   const profileBtnRef = ref<HTMLButtonElement | null>(null);
   const quoteOffset = ref(0);
 
-  type PrimaryView = 'today' | 'tasks' | 'files' | 'inbox' | 'memory' | 'runs' | 'reviews';
+  type PrimaryView = 'today' | 'tasks' | 'files' | 'inbox' | 'memory' | 'runs' | 'reviews' | 'favorites';
 
   const activePrimaryView = ref<PrimaryView>('today');
   const filesInitialFolder = ref<string>('');
@@ -110,6 +112,8 @@ export function useWorkbench() {
       filesInitialFolder.value = focusId ?? '';
     } else if (view === 'memory') {
       void loadPersonalMemory();
+    } else if (view === 'favorites') {
+      void favorites.refresh();
     } else if (view === 'reviews') {
       if (focusId) selectedReviewId.value = focusId;
       void loadDreamState();
@@ -168,6 +172,23 @@ export function useWorkbench() {
   const workspaceError = computed(() => appState.value?.workspaceError ?? null);
   const isReadOnlyVault = computed(() => Boolean(workspace.value?.readOnly));
   const isDemo = computed(() => (snapshot.value?.mode ?? workspace.value?.mode) === 'demo');
+  const favorites = useFavorites(workspace, locale, showNotice);
+  const favoriteUrlDraft = ref('');
+  const favoriteTitleDraft = ref('');
+  const favoriteFolderDraft = ref<string | null>(null);
+
+  function openFavoriteLink(folderId: string | null = null): void {
+    favoriteFolderDraft.value = folderId;
+    openModal('favoriteLink');
+  }
+
+  async function submitFavoriteLink(): Promise<void> {
+    if (await favorites.saveLink(favoriteUrlDraft.value, favoriteTitleDraft.value, favoriteFolderDraft.value)) {
+      favoriteUrlDraft.value = '';
+      favoriteTitleDraft.value = '';
+      if (modalKind.value === 'favoriteLink') closeModal(true);
+    }
+  }
   const sampleDay = computed(() => snapshot.value?.sampleDay ?? '2026-12-13');
 
   // 产品化时段问候与双源称呼（正式库优先读取业务库 Agent/用户写入的 user_display_name，其次读取全局偏好，默认留空不显示个人姓名）
@@ -623,6 +644,17 @@ export function useWorkbench() {
     } else if (!isDemo.value && norm) {
       void openDocExternally(norm);
     }
+  }
+
+  function openFavorite(item: Favorite): void {
+    if (item.kind === 'url') {
+      void openExternalUrl(item.url);
+      return;
+    }
+    const doc = docs.value.find(candidate => candidate.assetId === item.assetId)
+      ?? docs.value.find(candidate => matchesFavoriteDoc(item, candidate));
+    if (doc) void openDoc(doc);
+    else showNotice(locale.value === 'en-US' ? 'File is unavailable in this workspace.' : '当前知识库找不到这份文件', { tone: 'error' });
   }
 
   function isLate(todo: WorkbenchTodo): boolean {
@@ -1177,6 +1209,9 @@ export function useWorkbench() {
     closeSearch();
     pageStack.value = [];
     resetFileFilters();
+    favoriteUrlDraft.value = '';
+    favoriteTitleDraft.value = '';
+    favoriteFolderDraft.value = null;
     selectedTaskId.value = null;
     activeReminders.value = [];
     externalChangeNotice.value = null;
@@ -1432,6 +1467,9 @@ export function useWorkbench() {
   });
 
   return {
+    favorites,
+    openFavorite,
+    openFavoriteLink,
     loading,
     busy,
     rescanning,
@@ -1608,6 +1646,7 @@ export function useWorkbench() {
       handleSearchKeydown,
     },
     focusView: {
+      favorites,
       workspace,
       SKIP_REASON_CODES,
       ROLE_OPTIONS,
@@ -1725,6 +1764,11 @@ export function useWorkbench() {
       handleSaveDisplayName,
     },
     workbenchDialogs: {
+      favorites,
+      favoriteUrlDraft,
+      favoriteTitleDraft,
+      openFavoriteLink,
+      submitFavoriteLink,
       modalRef,
       modalKind,
       taskTitleDraft,
