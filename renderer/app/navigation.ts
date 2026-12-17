@@ -1,0 +1,36 @@
+import type { ReadingPoint } from '../modules/reader/readingLayout';
+
+export type PageKind =
+  | 'document'
+  | 'brief'
+  | 'history'
+  | 'files'
+  | 'inbox'
+  | 'memory'
+  | 'runs'
+  | 'goal'
+  | 'reviewList'
+  | 'settings';
+
+export interface PageEntry {
+  kind: PageKind;
+  docId?: string;
+  briefId?: string;
+  goalId?: string;
+  justReadDocId?: string;
+  highlightTerms?: string[];
+  fragment?: string;
+  savedScrollTop?: number;
+  point?: ReadingPoint;
+}
+
+export type ModalKind =
+  | 'quick'
+  | 'newTask'
+  | 'question'
+  | 'taskDetail'
+  | 'reviewDetail'
+  | 'deleteTodoConfirm'
+  | 'purgeTodoConfirm'
+  | 'emptyTrashConfirm'
+  | null;

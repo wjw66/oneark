@@ -1,0 +1,195 @@
+const { app, BrowserWindow } = require('electron');
+const fs = require('node:fs'),
+  os = require('node:os'),
+  path = require('node:path');
+const assert = require('node:assert/strict');
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-smoke-'));
+process.env.ONEARK_HOME = home;
+app.setPath('userData', home);
+const { WorkspaceStore } = require('../../dist/core/workspace/store');
+const { registerIpcHandlers } = require('../../dist/desktop/ipc');
+const { getDefaultConfig } = require('../../dist/desktop/config');
+const store = new WorkspaceStore();
+const vault = path.join(home, 'vault');
+fs.mkdirSync(vault);
+const checklist = fs.readFileSync(path.join(__dirname, 'reader-checklist.md'), 'utf8');
+const basics = fs.readFileSync(path.join(__dirname, 'reader-basics.md'), 'utf8');
+const technicalSample = fs.readFileSync(path.join(__dirname, 'technical-reader.md'), 'utf8');
+fs.writeFileSync(path.join(vault, 'reference.md'), [
+  checklist, basics, '## 大纲测试', '### 可展开小节', '#### 深层小节', 'reader-check-482', technicalSample,
+].join('\n\n'));
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function verify() {
+  store.open(vault);
+  registerIpcHandlers({
+    store,
+    getConfig: () => getDefaultConfig(home),
+    getActiveBuildId: () => 'isolated',
+    getWorkspaceError: () => null,
+    getAppVersion: () => 'test',
+    markUiReady: () => {},
+  });
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    show: false,
+    webPreferences: {
+      preload: path.resolve(__dirname, '../../dist/desktop/preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  const errors = [];
+  win.webContents.on('console-message', (_e, level, line) => {
+    if (level >= 3) {
+      errors.push(line);
+      console.error(line);
+    }
+  });
+  const run = (code) => win.webContents.executeJavaScript(code);
+  const wait = async (expr) => {
+    for (let i = 0; i < 60; i++) {
+      if (await run('Boolean(' + expr + ')')) return;
+      await delay(70);
+    }
+    throw Error('Timeout ' + expr + ' ' + (await run('document.body.innerText.slice(-200)')));
+  };
+  const click = async (selector) => {
+    const expr = 'document.querySelector(' + JSON.stringify(selector) + ')';
+    await wait(expr);
+    await run(expr + '.click()');
+    await delay(80);
+  };
+  const verifyChecklist = async (selector) => {
+    await wait('document.querySelector(' + JSON.stringify(selector + ' li input[type=checkbox]') + ')');
+    const results = await run(`(() => {
+      const root = document.querySelector(${JSON.stringify(selector)});
+      return Array.from(root.querySelectorAll('li input[type=checkbox]'), input => {
+        const rect = input.getBoundingClientRect();
+        const parent = input.parentElement;
+        const line = parseFloat(getComputedStyle(parent).lineHeight);
+        const range = document.createRange();
+        range.selectNodeContents(parent);
+        range.setStartAfter(input);
+        const first = Array.from(range.getClientRects()).find(r => r.width > 0 && r.height > 0);
+        return !!first && input.disabled && rect.width > 0 && rect.width < line &&
+          rect.right < first.left && Math.abs(rect.top + rect.height/2 - first.top - first.height/2) < 4;
+      });
+    })()`);
+    assert.equal(results.length, 13);
+    assert.ok(results.every(Boolean), 'Checklist markers must precede the first text line: ' + selector);
+  };
+  const verifyNarrowReader = async (selector) => {
+    win.setContentSize(390, 844);
+    await wait('window.innerWidth === 390');
+    await verifyChecklist(selector);
+    const layout = await run(`(() => {
+      const root = document.querySelector(${JSON.stringify(selector)});
+      const table = root.querySelector('.md-table-wrap');
+      const image = root.querySelector('img.md-zoomable-img');
+      return {
+        pageFits: document.documentElement.scrollWidth <= innerWidth && root.scrollWidth <= root.clientWidth + 1,
+        tableScrolls: table.scrollWidth > table.clientWidth && table.tabIndex === 0,
+        inlineIcon: getComputedStyle(image).display === 'inline',
+      };
+    })()`);
+    assert.deepEqual(layout, { pageFits: true, tableScrolls: true, inlineIcon: true });
+    if (selector.startsWith('.reader-paper')) {
+      assert.ok(await run(`(() => {
+        const actions = document.querySelector('.focus-chrome .workspace-actions');
+        return actions.scrollWidth <= actions.clientWidth + 1 && [...actions.querySelectorAll('button')]
+          .filter(button => button.getClientRects().length)
+          .every(button => {
+            const rect = button.getBoundingClientRect();
+            return rect.left >= 0 && rect.right <= innerWidth;
+          });
+      })()`), 'Reader actions must fit the narrow window without horizontal scrolling');
+      assert.equal(await run("getComputedStyle(document.querySelector('.reader-toc')).display"), 'none');
+      await click('.workspace .reading-compact');
+      await wait("document.querySelector('.reading-outline:popover-open [aria-label=\"折叠 大纲测试\"]')");
+      assert.equal(await run("document.querySelector('.reading-outline:popover-open [aria-label=\"展开 可展开小节\"]').getAttribute('aria-expanded')"), 'false');
+      await run("document.querySelector('.reading-outline:popover-open').hidePopover()");
+      await click('.workspace .chrome-hide-btn');
+      await wait("document.querySelector('.focus-chrome').inert && document.activeElement.classList.contains('focus-chrome-reveal-zone')");
+      await click('.focus-chrome-reveal-zone');
+      await wait("!document.querySelector('.focus-chrome').inert && document.activeElement.classList.contains('chrome-hide-btn')");
+    }
+    win.setContentSize(1440, 900);
+    await wait('window.innerWidth === 1440');
+  };
+  const submit = async (text) => {
+    await wait("document.querySelector('dialog[open] #draft')");
+    await run(
+      "(()=>{const el=document.querySelector('#draft');el.value=" +
+        JSON.stringify(text) +
+        ";el.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#compose').requestSubmit()})()",
+    );
+    await wait("!document.querySelector('dialog[open]')");
+  };
+  await win.loadFile(path.resolve(__dirname, '../../dist/renderer/index.html'));
+  await click('#filelist .file');
+  await wait("document.body.innerText.includes('reader-check-482')");
+  await wait("document.querySelectorAll('.md-mermaid-canvas > svg').length === 5 && document.querySelectorAll('.md-mermaid.failed').length === 1");
+  for (const tone of ['mist', 'ink', 'pine']) {
+    await click(`.reader-paper [data-tone-choice="${tone}"]`);
+    await wait(`document.querySelectorAll('.md-mermaid-canvas[data-mermaid-done="${tone}"] > svg').length === 5`);
+  }
+  const outlineGeometry = () => run(`(() => {
+    const area = document.querySelector('.workspace');
+    const paper = area.querySelector('.reader-paper').getBoundingClientRect();
+    const outline = area.querySelector('.reader-toc')?.getBoundingClientRect();
+    return {
+      offset: (paper.left + paper.right) / 2 - (area.getBoundingClientRect().left + area.clientWidth / 2),
+      gap: outline ? outline.left - paper.right : null,
+    };
+  })()`);
+  const docked = await outlineGeometry();
+  assert.ok(Math.abs(docked.offset) < 1 && docked.gap >= 54, JSON.stringify(docked));
+  assert.equal(await run("document.querySelector('.reader-toc [aria-label=\"展开 可展开小节\"]') === null"), true);
+  await click('.reader-toc [aria-label="展开 大纲测试"]');
+  await click('.workspace .reading-pin');
+  assert.ok(Math.abs((await outlineGeometry()).offset) < 1);
+  await click('.workspace .reading-pin');
+  await wait("document.querySelector('.reader-toc [aria-label=\"折叠 大纲测试\"]')");
+  await verifyChecklist('.reader-paper .md-prose');
+  await verifyNarrowReader('.reader-paper .md-prose');
+  await click('.workspace .reading-aa');
+  await wait("document.querySelector('.reading-panel:popover-open')");
+  await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  await wait("!document.querySelector('.reading-panel:popover-open') && document.querySelector('.reader-paper')");
+  await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  await click('#quickBtn');
+  await submit('capture-smoke');
+  await click('.actions .link');
+  await submit('task-smoke');
+  await click('#nav button:nth-of-type(2)');
+  await wait("document.body.innerText.includes('task-smoke')");
+  await click('#nav button:nth-of-type(3)');
+  await click('.files-main-pane .file-row button.file');
+  await verifyChecklist('.files-prose-card .md-prose');
+  await verifyNarrowReader('.files-prose-card .md-prose');
+  for (const index of [4, 5, 1]) await click('#nav button:nth-of-type(' + index + ')');
+  await click('#searchBtn');
+  await wait("document.querySelector('#lookup input')===document.activeElement");
+  store.close();
+  store.open(vault);
+  assert.equal(store.searchWorkbench('capture-smoke').docs.length, 1);
+  assert.equal(store.getDataDb().listTodos()[0].title, 'task-smoke');
+  assert.deepEqual(errors, []);
+  win.destroy();
+  console.log('PASS reader, quick note, task, navigation, search, reopen');
+}
+app
+  .whenReady()
+  .then(verify)
+  .then(() => app.exit(0))
+  .catch((err) => {
+    console.error(err);
+    app.exit(1);
+  });
+app.on('quit', () => {
+  store.close();
+  fs.rmSync(home, { recursive: true, force: true });
+});

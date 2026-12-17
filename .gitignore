@@ -1,17 +1,20 @@
 node_modules/
-out/
 dist/
-native/target/
-native/*.node
-native/index.d.ts
-native/index.js
-.idea/
-.DS_Store
-.eslintcache
-*.log
 *.tsbuildinfo
+*.log
 .env
 .env.*
 !.env.example
-test-results/
-playwright-report/
+.DS_Store
+.idea/
+_archive/
+
+# 本地会话记录、待归档内容和个人库运行数据
+.workbuddy/memory/
+.codex/tracking-progress-pending/
+.ark/
+
+# 本地绑定的 Spec Kit CLI 环境
+.tools/spec-kit-*/
+# 按需生成的本机能力发现副本
+/.agents/skills/oneark-dev/

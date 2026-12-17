@@ -1,0 +1,479 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { BrowserWindow, Tray, app, dialog, globalShortcut, shell } from 'electron';
+import { getDemoVaultDir, loadConfig, parseVaultArg, updateConfig } from './config';
+import { UiEscapeHatch } from './escape-hatch';
+import { registerIpcHandlers } from './ipc';
+import { buildApplicationMenu, buildTrayMenu, createTrayIcon, type ShellMenuCallbacks } from './menu-tray';
+import { createCloseToTrayController } from './window-close';
+import { registerPreviewProtocol, registerPreviewScheme } from './preview-protocol';
+import { ReminderScheduler } from './reminders/scheduler';
+import { StorageError } from './storage/data-db';
+import { WorkspaceStore } from './storage/workspace-store';
+import type {
+  AppConfig,
+  PreferencesPatch,
+  ReminderFiredPayload,
+  VaultChangeEvent,
+  WorkspaceHealth,
+} from './types';
+import { VaultWatcher } from './vault/watcher';
+import {
+  createUiSnapshot,
+  ensureActiveUiBootstrapped,
+  getActiveUiDir,
+  resetUiToFactory,
+  resolveActiveUiEntry,
+  rollbackUiSnapshot,
+} from './ui-manager';
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+const closeToTrayController = createCloseToTrayController(() => isQuitting);
+let escapeHatch: UiEscapeHatch | null = null;
+let config: AppConfig = loadConfig();
+let activeBuildId = 'unknown';
+let workspaceError: { code: string; message: string } | null = null;
+const store = new WorkspaceStore();
+const vaultWatcher = new VaultWatcher({
+  debounceMs: 450,
+  onTrigger: async (paths) => {
+    const { changed, event } = await store.syncInBackground(paths);
+    if (changed && event) {
+      broadcastWorkspaceChanged(event);
+    }
+  },
+  onError: (err) => {
+    console.warn('[OneArk] Vault watcher warning:', err);
+    if (vaultWatcher.isPolling()) {
+      workspaceError = { code: 'WATCH_POLLING', message: '系统文件监听不可用，已切换定时检查。' };
+      const health = store.getHealth();
+      if (health) broadcastWorkspaceUpdate(health);
+    }
+  },
+});
+
+const reminderScheduler = new ReminderScheduler({
+  store,
+  intervalMs: 5000,
+  getLocale: () => config.locale,
+  onFocusTodo: (taskId) => {
+    showAndFocusWindow(false);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('ui:focus-todo', taskId);
+    }
+  },
+  onReminderFired: (payload: ReminderFiredPayload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('reminder:fired', payload);
+    }
+  },
+});
+
+registerPreviewScheme();
+
+function getFactoryUiDir(): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'default-ui');
+  }
+  // Compiled file lives in dist/desktop/main.js -> ../renderer
+  return path.resolve(__dirname, '..', 'renderer');
+}
+
+function getHotkeyDisplay(hotkey: string): string {
+  return hotkey
+    .replace('CommandOrControl', process.platform === 'darwin' ? '⌘' : 'Ctrl')
+    .replace('Shift', '⇧')
+    .replace(/\+/g, '');
+}
+
+function broadcastWorkspaceUpdate(health: WorkspaceHealth | null): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('workspace:updated', health);
+  }
+}
+
+function broadcastWorkspaceChanged(event: VaultChangeEvent): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('workspace:changed', event);
+  }
+}
+
+function syncVaultWatcherForCurrentStore(): void {
+  const health = store.getHealth();
+  if (health && health.mode === 'real' && health.vaultPath) {
+    vaultWatcher.start(health.vaultPath);
+  } else {
+    vaultWatcher.stop();
+  }
+}
+
+async function openWorkspaceAt(dirPath: string): Promise<WorkspaceHealth> {
+  const demoDir = path.resolve(getDemoVaultDir());
+  const mode = path.resolve(dirPath) === demoDir ? 'demo' : 'real';
+  const health = await store.openInBackground(dirPath, {
+    mode,
+    beforeActivate: (next) => {
+      config = updateConfig({ activeVaultPath: mode === 'demo' ? '' : next.vaultPath });
+    },
+  });
+  workspaceError = null;
+  syncVaultWatcherForCurrentStore();
+  broadcastWorkspaceUpdate(health);
+  return health;
+}
+
+function openDemoWorkspace(): Promise<WorkspaceHealth> {
+  return openWorkspaceAt(getDemoVaultDir());
+}
+
+async function tryOpenConfiguredVault(): Promise<void> {
+  vaultWatcher.stop();
+  if (!config.activeVaultPath) {
+    try {
+      store.open(getDemoVaultDir(), { mode: 'demo' });
+      workspaceError = null;
+    } catch (err) {
+      const code = err instanceof StorageError ? err.code : 'DEMO_OPEN_FAILED';
+      const message = err instanceof Error ? err.message : String(err);
+      workspaceError = { code, message };
+    }
+    return;
+  }
+
+  try {
+    const health = await store.openInBackground(config.activeVaultPath, { mode: 'real' });
+    workspaceError = null;
+    if (health.vaultPath !== config.activeVaultPath) {
+      config = updateConfig({ activeVaultPath: health.vaultPath });
+    }
+    syncVaultWatcherForCurrentStore();
+  } catch (err) {
+    const code = err instanceof StorageError ? err.code : 'WORKSPACE_OPEN_FAILED';
+    const message = err instanceof Error ? err.message : String(err);
+    workspaceError = { code, message };
+    console.warn(`[OneArk] Failed to open configured vault (${code}): ${message}`);
+  }
+}
+
+function showAndFocusWindow(focusSearch = false): void {
+  closeToTrayController.cancelPendingHide();
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+  }
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.show();
+  mainWindow.focus();
+  if (focusSearch) {
+    mainWindow.webContents.send('ui:focus-search');
+  }
+}
+
+function refreshShellMenus(): void {
+  const callbacks: ShellMenuCallbacks = {
+    getHotkeyLabel: () => getHotkeyDisplay(config.globalHotkey),
+    onShowWindow: () => showAndFocusWindow(false),
+    onFocusSearch: () => showAndFocusWindow(true),
+    onReloadUi: () => loadActiveUiIntoWindow(),
+    onCreateUiSnapshot: () => {
+      try {
+        const snap = createUiSnapshot(config.uiDir, config.uiSnapshotsDir, 'menu-manual');
+        void dialog.showMessageBox({
+          type: 'info',
+          title: 'OneArk UI 快照已保存',
+          message: `已保存当前活动界面快照（${snap.snapshotId}）`,
+          detail: `备份文件数：${snap.fileCount}，随时可从「安全与恢复」一键还原。`,
+        });
+      } catch (err) {
+        void dialog.showErrorBox('UI 快照失败', String(err));
+      }
+    },
+    onRollbackLatestUi: () => performRollbackAndReload(),
+    onResetFactory: () => performFactoryResetAndReload(),
+    onOpenUiDir: () => {
+      void shell.openPath(getActiveUiDir(config.uiDir));
+    },
+    onChooseVault: () => {
+      void chooseAndOpenWorkspace();
+    },
+    onQuit: () => {
+      isQuitting = true;
+      app.quit();
+    },
+  };
+
+  buildApplicationMenu(callbacks);
+  if (tray && !tray.isDestroyed()) {
+    buildTrayMenu(tray, callbacks);
+  }
+}
+
+function loadActiveUiIntoWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+
+  const devUrl = process.env.ONEARK_DEV_SERVER_URL?.trim();
+  if (devUrl && !app.isPackaged) {
+    activeBuildId = 'vite-dev';
+    escapeHatch?.armProbe();
+    void mainWindow.loadURL(devUrl);
+    return;
+  }
+
+  try {
+    ensureActiveUiBootstrapped(getFactoryUiDir(), config.uiDir);
+    const resolved = resolveActiveUiEntry(config.uiDir);
+    activeBuildId = resolved.buildId;
+    escapeHatch?.armProbe();
+    void mainWindow.loadFile(resolved.entryPath);
+  } catch (err) {
+    void escapeHatch?.triggerEscape(err instanceof Error ? err.message : String(err));
+  }
+}
+
+function performRollbackAndReload(snapshotId?: string): void {
+  try {
+    rollbackUiSnapshot(config.uiDir, config.uiSnapshotsDir, snapshotId);
+    loadActiveUiIntoWindow();
+  } catch (err) {
+    void dialog.showErrorBox('恢复 UI 快照失败', err instanceof Error ? err.message : String(err));
+  }
+}
+
+function performFactoryResetAndReload(): void {
+  try {
+    resetUiToFactory(getFactoryUiDir(), config.uiDir, config.uiSnapshotsDir);
+    loadActiveUiIntoWindow();
+  } catch (err) {
+    void dialog.showErrorBox('恢复出厂界面失败', err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function chooseAndOpenWorkspace(): Promise<{
+  cancelled: boolean;
+  health?: WorkspaceHealth;
+  error?: { code: string; message: string };
+}> {
+  const options = {
+    title: '选择 OneArk 正式知识库文件夹',
+    properties: ['openDirectory' as const, 'createDirectory' as const],
+    defaultPath:
+      config.activeVaultPath && fs.existsSync(config.activeVaultPath) ? config.activeVaultPath : undefined,
+  };
+
+  const res =
+    mainWindow && !mainWindow.isDestroyed()
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options);
+
+  if (res.canceled || res.filePaths.length === 0) {
+    return { cancelled: true };
+  }
+
+  try {
+    const health = await openWorkspaceAt(res.filePaths[0]);
+    return { cancelled: false, health };
+  } catch (err) {
+    const code = err instanceof StorageError ? err.code : 'WORKSPACE_OPEN_FAILED';
+    const message = err instanceof Error ? err.message : String(err);
+    workspaceError = { code, message };
+    return { cancelled: false, error: { code, message } };
+  }
+}
+
+function registerGlobalHotkey(): void {
+  globalShortcut.unregisterAll();
+  const okReg = globalShortcut.register(config.globalHotkey, () => {
+    showAndFocusWindow(true);
+  });
+  if (!okReg) {
+    console.warn(`[OneArk] Failed to register global hotkey: ${config.globalHotkey}`);
+  }
+}
+
+function createMainWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 390,
+    minHeight: 600,
+    title: 'OneArk',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: process.platform === 'darwin' ? { x: 18, y: 18 } : undefined,
+    backgroundColor: '#f7f7f2',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+    },
+  });
+
+  const probeTimeoutMs = Number(process.env.ONEARK_ESCAPE_TIMEOUT_MS || '5000');
+  escapeHatch = new UiEscapeHatch(
+    () => mainWindow,
+    {
+      getUiDir: () => config.uiDir,
+      getSnapshotsDir: () => config.uiSnapshotsDir,
+      onRollbackLatest: () => performRollbackAndReload(),
+      onResetFactory: () => performFactoryResetAndReload(),
+      onReload: () => loadActiveUiIntoWindow(),
+    },
+    Number.isFinite(probeTimeoutMs) && probeTimeoutMs > 0 ? probeTimeoutMs : 5000,
+  );
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+        void shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // Ignore malformed external URLs.
+    }
+    return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (evt, targetUrl) => {
+    const devUrl = process.env.ONEARK_DEV_SERVER_URL;
+    if (devUrl && targetUrl.startsWith(devUrl)) return;
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol === 'file:') {
+        const activeDir = path.resolve(getActiveUiDir(config.uiDir));
+        const targetPath = path.resolve(decodeURIComponent(parsed.pathname));
+        if (targetPath === activeDir || targetPath.startsWith(`${activeDir}${path.sep}`)) {
+          return;
+        }
+      }
+      evt.preventDefault();
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+        void shell.openExternal(parsed.toString());
+      }
+    } catch {
+      evt.preventDefault();
+    }
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_evt, details) => {
+    void escapeHatch?.triggerEscape(`渲染进程异常退出 (${details.reason})`);
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_evt, errorCode, errorDescription) => {
+    if (errorCode === -3) return;
+    void escapeHatch?.triggerEscape(`页面加载失败 (${errorCode}: ${errorDescription})`);
+  });
+
+  mainWindow.on('close', (evt) => {
+    closeToTrayController.handleClose(evt, mainWindow, {
+      isQuitting,
+      closeToTray: config.closeToTray,
+    });
+  });
+
+  mainWindow.on('closed', () => {
+    closeToTrayController.cancelPendingHide();
+    escapeHatch?.dispose();
+    escapeHatch = null;
+    mainWindow = null;
+  });
+
+  loadActiveUiIntoWindow();
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    showAndFocusWindow(false);
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+    reminderScheduler.stop();
+    vaultWatcher.stop();
+    store.close();
+  });
+
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+    reminderScheduler.stop();
+    vaultWatcher.stop();
+    store.close();
+  });
+
+  app.on('activate', () => {
+    showAndFocusWindow(false);
+  });
+
+  app.whenReady().then(async () => {
+    const cliVault = parseVaultArg(process.argv);
+    if (cliVault) {
+      config = updateConfig({ activeVaultPath: cliVault });
+    }
+
+    await tryOpenConfiguredVault();
+    if (isQuitting) return;
+
+    if (!process.env.ONEARK_DEV_SERVER_URL) {
+      try {
+        const boot = ensureActiveUiBootstrapped(getFactoryUiDir(), config.uiDir);
+        activeBuildId = boot.buildId;
+      } catch (err) {
+        console.warn('[OneArk] Initial UI bootstrap deferred to escape hatch:', err);
+      }
+    }
+
+    registerPreviewProtocol(store);
+
+    tray = new Tray(createTrayIcon());
+    tray.on('click', () => showAndFocusWindow(false));
+
+    registerIpcHandlers({
+      getConfig: () => config,
+      getAppVersion: () => app.getVersion(),
+      getActiveBuildId: () => activeBuildId,
+      getWorkspaceError: () => workspaceError,
+      getFactoryUiDir,
+      store,
+      updatePreferences: (patch: PreferencesPatch) => {
+        const prevHotkey = config.globalHotkey;
+        config = updateConfig(patch);
+        if (patch.displayName !== undefined && store.isOpen()) {
+          const health = store.getHealth();
+          if (health && health.mode === 'real' && !health.readOnly) {
+            try {
+              store.setUserDisplayName(config.displayName);
+            } catch (err) {
+              console.warn('[OneArk] Failed to sync displayName to vault data.db:', err);
+            }
+          }
+        }
+        if (config.globalHotkey !== prevHotkey) {
+          registerGlobalHotkey();
+          refreshShellMenus();
+        }
+        return config;
+      },
+      chooseAndOpenWorkspace,
+      openWorkspaceAt,
+      openDemoWorkspace,
+      markUiReady: (payload) => {
+        escapeHatch?.markReady(payload);
+      },
+      reloadUi: () => loadActiveUiIntoWindow(),
+      getNotificationStatus: () => reminderScheduler.getStatus(),
+      sendTestNotification: () => reminderScheduler.sendTestNotification(),
+    });
+
+    refreshShellMenus();
+    createMainWindow();
+    registerGlobalHotkey();
+    reminderScheduler.start();
+  });
+}

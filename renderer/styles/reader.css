@@ -1,0 +1,542 @@
+/* 整页工作区与专注阅读（开启整页时隐藏底层主区绘制，保障 60/120Hz 顺滑滚动） */
+.has-workspace main,
+.has-workspace #navigation {
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* The background page stays mounted for back navigation during focus reading. */
+html:has(.workspace[data-immersive]) {
+  overflow: hidden;
+}
+
+.workspace {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border-radius: 0;
+  background: var(--bg);
+  box-shadow: none;
+  z-index: 8;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  contain: style;
+}
+
+.workspace.reader {
+  background: #f8f7f2;
+}
+
+.workspace-chrome-static {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+}
+
+.workspace-chrome-static .workspace-bar {
+  position: static;
+}
+
+/* 沉浸阅读（文档与晨报）统一全头部：纯 GPU transform 隐藏，零 backdrop-filter、零 iframe 重排 */
+.focus-chrome-reveal-zone {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 18px;
+  z-index: 15;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 5px;
+  cursor: pointer;
+}
+
+.focus-chrome-reveal-zone:hover .files-chrome-reveal-pill {
+  width: 64px;
+  background: rgba(27, 95, 76, 0.45);
+}
+
+.focus-chrome {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  background: rgba(255, 254, 250, 0.98);
+  transform: translate3d(0, 0, 0);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  contain: layout style paint;
+}
+
+.focus-chrome .workspace-bar {
+  position: static;
+  will-change: auto;
+}
+
+.focus-chrome.is-hidden {
+  transform: translate3d(0, -104%, 0);
+  pointer-events: none;
+}
+
+.workspace.reader[data-immersive] {
+  padding-top: var(--focus-chrome-h, 54px);
+}
+
+.workspace.reader[data-immersive].focus-manual-hidden {
+  padding-top: 0;
+}
+
+.workspace[data-immersive] .reader-progress-track {
+  position: fixed;
+  top: var(--focus-chrome-h, 54px);
+  left: 0;
+  right: 0;
+  z-index: 12;
+  transition: top 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.workspace[data-immersive].focus-chrome-hidden .reader-progress-track {
+  top: 0;
+}
+
+.workspace[data-immersive] .reader-toc {
+  --reader-toc-top: calc(var(--focus-chrome-h, 54px) + 28px);
+  transition: top 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.workspace[data-immersive].focus-chrome-hidden .reader-toc {
+  --reader-toc-top: 28px;
+}
+
+.workspace-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 8px clamp(14px, 4vw, 48px);
+  background: #fffefa;
+  border-bottom: 1px solid #e7e8df;
+  will-change: transform;
+}
+
+.workspace-actions {
+  min-width: 0;
+}
+
+.focus-chrome .workspace-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.workspace-actions > :is(small, select) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.reader-progress-track {
+  position: sticky;
+  top: 54px;
+  z-index: 4;
+  height: 2px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.reader-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #3c7c69, #1b604f);
+  transform-origin: left center;
+  transition: transform 90ms linear;
+}
+
+.reader-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 1px solid #e2e5dc;
+  border-radius: 9px;
+  background: #f7f7f1;
+}
+
+.reader-tool-btn {
+  min-height: 26px !important;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #4a5e56;
+}
+
+.reader-tool-btn:hover {
+  background: #fffefa;
+  color: var(--pine);
+}
+
+.reader-tool-btn.active {
+  background: #e6f0e8;
+  color: var(--pine);
+  font-weight: 500;
+}
+
+.reader-stage {
+  --reader-paper-width: 760px;
+  --reader-toc-width: clamp(168px, 14vw, 216px);
+  position: relative;
+  width: min(100% - 48px, 1700px);
+  margin: clamp(22px, 3.6vw, 44px) auto 72px;
+  display: grid;
+  justify-items: center;
+  align-items: start;
+}
+
+.reader-stage.wide {
+  --reader-paper-width: 920px;
+}
+
+@media (width > 1280px) {
+  .reader-stage:has(> .reader-toc) {
+    /* Equal side columns keep the paper centred even when the outline is open. */
+    grid-template-columns: minmax(var(--reader-toc-width), 1fr) minmax(0, var(--reader-paper-width)) minmax(var(--reader-toc-width), 1fr);
+    column-gap: clamp(44px, 4vw, 64px);
+  }
+
+  .reader-stage:has(> .reader-toc) > .reader-paper {
+    grid-column: 2;
+  }
+
+  .reader-stage > .reader-toc {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+  }
+}
+
+.reader-paper {
+  width: 100%;
+  max-width: var(--reader-paper-width);
+  min-width: 0;
+  background: #fffefa;
+  border: 1px solid #e9ebe2;
+  border-radius: 18px;
+  padding: clamp(26px, 4vw, 48px) clamp(24px, 4.4vw, 56px) 56px;
+  box-shadow: 0 2px 18px #18362c07;
+}
+
+.reader-header {
+  padding-bottom: 20px;
+  border-bottom: 1px solid #eceee5;
+}
+
+.reader-header h1 {
+  font: 700 clamp(23px, 2.4vw, 29px)/1.34 var(--display);
+  color: #132f26;
+  letter-spacing: -0.015em;
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+
+.reader-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  font-size: 12.5px;
+  color: #677770;
+}
+
+.reader-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #eef4ef;
+  color: #1c5747;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.reader-meta-path {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11.5px;
+  color: #7b8982;
+  word-break: break-all;
+}
+
+.reader-toc {
+  --reader-toc-top: 82px;
+  position: sticky;
+  top: var(--reader-toc-top);
+  display: flex;
+  flex-direction: column;
+  width: var(--reader-toc-width);
+  max-height: calc(100dvh - var(--reader-toc-top) - 28px);
+  margin-block-start: 12px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--line);
+}
+
+.reader-toc-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+  min-height: 28px;
+  padding-inline: 4px;
+  margin-block-end: 6px;
+}
+
+.reader-toc-title {
+  color: var(--md-heading);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.reader-toc-list {
+  margin: 0;
+  padding: 2px 3px;
+  list-style: none;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.reader-toc-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.reader-toc-branch,
+.reader-toc-branch-space {
+  flex: 0 0 22px;
+  min-height: 28px;
+}
+
+.reader-toc-branch::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: rotate(-45deg);
+}
+
+.reader-toc-branch[aria-expanded='true']::before {
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.reader-toc-item {
+  flex: 1;
+  display: block;
+  min-width: 0;
+  white-space: normal;
+  min-height: 28px;
+  padding: 5px 6px;
+  font-size: 13px;
+  line-height: 1.38;
+}
+
+.reader-toc-all {
+  font-size: 11px;
+  padding: 3px 5px;
+  white-space: nowrap;
+}
+
+:is(.reader-toc-item, .reader-toc-branch, .reader-toc-all) {
+  border-radius: 5px;
+  color: var(--muted);
+}
+
+:is(.reader-toc-item, .reader-toc-branch, .reader-toc-all):hover {
+  color: var(--pine);
+  background: var(--paper);
+}
+
+.reader-toc-item.active {
+  color: var(--pine);
+  font-weight: 600;
+  background: var(--pale);
+}
+
+.reader-top-btn {
+  position: fixed;
+  right: 28px;
+  bottom: 28px;
+  z-index: 10;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #fffefa;
+  border: 1px solid #dce0d5;
+  color: #325448;
+  box-shadow: 0 4px 16px #18362c18;
+  font-size: 16px;
+}
+
+.reader-top-btn:hover {
+  background: #eef4ef;
+  color: var(--pine);
+  border-color: #9ab9ad;
+}
+
+@media (max-width: 1280px) {
+  .reader-toc {
+    display: none;
+  }
+}
+
+.is-mac .workspace-bar {
+  padding-left: clamp(84px, 8vw, 110px);
+}
+
+@media (max-width: 710px) {
+  .focus-chrome .workspace-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    padding-inline: 14px;
+  }
+
+  .is-mac .focus-chrome .workspace-bar {
+    padding-left: 14px;
+  }
+
+  .is-mac .focus-chrome .workspace-bar > .tiny {
+    margin-left: 70px;
+  }
+
+  .focus-chrome .workspace-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+
+.workspace-bar button {
+  min-height: 34px;
+}
+
+.workspace-bar .chrome-hide-btn {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 8px;
+}
+
+.back-arrow {
+  transform: rotate(180deg);
+}
+
+.workspace-body {
+  width: min(100% - 32px, 1040px);
+  margin: clamp(24px, 5vw, 56px) auto 48px;
+  min-width: 0;
+}
+
+.workspace.reader .workspace-body {
+  width: min(100% - 36px, 740px);
+}
+
+.workspace-body h1 {
+  overflow-wrap: anywhere;
+  margin: 0 0 9px;
+}
+
+.workspace-body > .card {
+  margin-top: 20px;
+}
+
+.reader .reading-meta {
+  display: block;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.reader article {
+  font: clamp(15px, 2vw, 17px)/1.9 var(--sans);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 24px;
+}
+
+/* 左下角头像二级弹出菜单（参考图 5） */
+aside#navigation footer {
+  position: relative;
+}
+
+.profile-popover {
+  position: fixed;
+  left: 14px;
+  bottom: 72px;
+  width: 224px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 6px;
+  box-shadow: 0 12px 36px #18362c22, 0 2px 8px #18362c0e;
+  z-index: 15;
+}
+
+.profile-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px 11px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 5px;
+}
+
+.profile-pop-head .avatar {
+  width: 30px;
+  height: 30px;
+  font-size: 14px;
+}
+
+.profile-pop-head b {
+  display: block;
+  font-size: 13.5px;
+}
+
+.profile-pop-item {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--ink);
+  gap: 10px;
+}
+
+.profile-pop-item kbd {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.profile-pop-item:hover {
+  background: var(--wash);
+  color: var(--pine);
+}
+
+.profile-pop-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 5px 4px;
+}

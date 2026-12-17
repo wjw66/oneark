@@ -1,0 +1,140 @@
+/* 就地搜索浮层 */
+#lookup {
+  position: fixed;
+  z-index: 12;
+  width: min(500px, 100% - 24px);
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: 0 12px 38px #193b301c, 0 2px 6px #193b300a;
+  display: flex;
+  flex-direction: column;
+}
+
+.search-field {
+  position: relative;
+  flex: none;
+}
+
+.search-field > i {
+  position: absolute;
+  top: 50%;
+  left: 13px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.search-field .tiny {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+}
+
+#query {
+  padding: 10px 46px 10px 39px;
+  margin: 0;
+}
+
+#hits {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 12px 5px 2px;
+  margin-top: 3px;
+}
+
+#hits .file,
+#hits .entry {
+  padding-block: 8px;
+}
+
+#hits mark {
+  background: #f7e6bf;
+  color: inherit;
+  border-radius: 2px;
+}
+
+#hits h3 {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+#hits h3:not(:first-child) {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 12px;
+}
+
+#notice {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 17px;
+  border-radius: 12px;
+  color: white;
+  background: #224838;
+  z-index: 20;
+  max-width: calc(100% - 24px);
+  width: max-content;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 8px 24px #142d2529;
+}
+
+#notice.error {
+  background: var(--hot);
+}
+
+#notice .link {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  min-height: auto;
+  padding: 0 2px;
+}
+
+#hamb {
+  display: none;
+}
+
+/* 行点击域与独立按钮分层（content-visibility 保障大列表顺滑） */
+.file-row,
+.task {
+  position: relative;
+  isolation: isolate;
+}
+
+.file-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 56px;
+}
+
+.file::after,
+.task button + button::after,
+.banner .brief-trigger::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.file-unread,
+.task .check,
+.banner .history {
+  position: relative;
+  z-index: 1;
+}
+
+.link:active,
+.tabs button:active,
+.banner button:active {
+  background: transparent;
+}

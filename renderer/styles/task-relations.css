@@ -1,0 +1,462 @@
+/* ==========================================================================
+   M1-08 自用修复 · 清单拖拽挂靠子待办 / 父待办选择 / 删除确认与回收站恢复
+   ========================================================================== */
+body.is-list-dragging,
+body.is-list-dragging * {
+  user-select: none !important;
+  cursor: grabbing !important;
+}
+
+.tasks-row-group.is-drop-group .tasks-row-children {
+  border-left-color: #2b6e5a;
+}
+
+.list-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 280px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  background: #fffefa;
+  border: 1px solid #d5dcd2;
+  box-shadow: 0 12px 28px rgba(21, 52, 42, 0.16);
+  transform: translate3d(0, 0, 0);
+}
+
+.list-drag-ghost.has-target {
+  border-color: #2b6e5a;
+  background: #f3faf6;
+}
+
+.list-drag-ghost-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-drag-ghost-hint {
+  font-size: 11.5px;
+  color: #68766f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-drag-ghost.has-target .list-drag-ghost-hint {
+  color: #1c5f4c;
+  font-weight: 600;
+}
+
+.list-drag-grip {
+  font-size: 11px;
+  line-height: 1;
+  color: #aeb8b1;
+  letter-spacing: -1px;
+  cursor: grab;
+  opacity: 0;
+  margin-left: -4px;
+  margin-right: -2px;
+  flex: none;
+  user-select: none;
+  transition: opacity 0.14s ease, color 0.14s ease;
+}
+
+.tasks-row:hover .list-drag-grip,
+.tasks-row.selected .list-drag-grip,
+.tasks-row.dragging .list-drag-grip {
+  opacity: 0.9;
+}
+
+.tasks-row.dragging {
+  opacity: 0.45;
+}
+
+.tasks-row.drop-as-subtask {
+  background: #eaf4ef !important;
+  border-color: #2b6e5a !important;
+  box-shadow: 0 0 0 2px rgba(43, 110, 90, 0.16);
+}
+
+.tasks-drop-nest-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #1d5d4b;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+}
+
+.parent-pop {
+  width: 264px;
+}
+
+.parent-pop-note {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #f5f2e8;
+  color: #7c5c2e;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.parent-pop-empty {
+  margin: 6px 4px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.subtask-promote {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #7b8a83;
+  opacity: 0;
+  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.subtask-row:hover .subtask-promote,
+.subtask-promote:focus-visible {
+  opacity: 1;
+}
+
+.subtask-promote:hover {
+  background: #e5efe9;
+  color: var(--pine);
+}
+
+/* 删除确认弹窗 */
+.delete-confirm-lead {
+  margin: 6px 0 12px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: #3a4c44;
+}
+
+.delete-subs-warn {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fdf4f1;
+  border: 1px solid #eccbc1;
+}
+
+.delete-subs-warn-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: #9e3d28;
+  margin-bottom: 6px;
+}
+
+.delete-subs-warn ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.delete-subs-warn li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #5b382f;
+}
+
+.delete-subs-more {
+  color: #8c645a !important;
+  font-size: 12px !important;
+}
+
+.delete-confirm-foot {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn.danger-solid {
+  background: #b54534;
+  border-color: #b54534;
+  color: #ffffff;
+}
+
+.btn.danger-solid:hover {
+  background: #9c3828;
+  border-color: #9c3828;
+}
+
+.btn.danger-soft {
+  background: #fbf2ef;
+  border-color: #e6c6bd;
+  color: #a63d2d;
+}
+
+.btn.danger-soft:hover {
+  background: #f6e5df;
+}
+
+.danger-link {
+  color: #a64638 !important;
+}
+
+/* 待办回收站 */
+.tasks-trash-card {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tasks-trash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #ecefe7;
+}
+
+.tasks-trash-head h3 {
+  margin: 0 0 2px;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.tasks-trash-head small {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.tasks-trash-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tasks-trash-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fafaf6;
+  border: 1px solid #e7eae1;
+}
+
+.tasks-trash-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tasks-trash-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tasks-trash-title-line b {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.tasks-trash-sub-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f5ebe6;
+  color: #9e4b35;
+}
+
+.tasks-trash-parent-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #edf3ef;
+  color: #2f5e4e;
+}
+
+/* 可选中 & 可编辑子任务样式 */
+.tasks-sub-item {
+  border-radius: 8px;
+  padding: 4px 8px;
+  transition: background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.tasks-sub-item:hover {
+  background: #f3f5ef;
+}
+
+.tasks-sub-item.selected {
+  background: #eaf4ef;
+  box-shadow: inset 0 0 0 1px #b8d3c6;
+}
+
+.tasks-sub-item-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+
+.tasks-sub-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.tasks-sub-item.selected .tasks-sub-item-title {
+  color: var(--pine);
+  font-weight: 600;
+}
+
+.tasks-sub-item-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.tasks-sub-note-dot {
+  font-size: 12px;
+  color: #7c8c84;
+  line-height: 1;
+}
+
+.detail-parent-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: #f3f7f4;
+  border: 1px solid #dce8e1;
+  font-size: 12px;
+}
+
+.detail-parent-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.detail-parent-tag {
+  color: #5b7269;
+  white-space: nowrap;
+  flex: none;
+}
+
+.detail-parent-link {
+  color: var(--pine);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.detail-parent-link:hover {
+  text-decoration: underline;
+}
+
+.detail-parent-detach {
+  font-size: 12px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.subtask-title-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  padding: 2px 4px;
+  border-radius: 6px;
+  transition: background-color 0.12s ease;
+}
+
+.subtask-title-btn:hover {
+  background: #edf2ec;
+}
+
+.subtask-title-btn .subtask-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtask-inline-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.subtask-meta-chip,
+.subtask-meta-tag,
+.subtask-meta-note {
+  font-style: normal;
+  font-size: 10.5px;
+  color: #6b7c74;
+}
+
+.subtask-meta-tag {
+  padding: 0 5px;
+  border-radius: 5px;
+  background: #ebf2ee;
+  color: #296150;
+}
+
+.tasks-trash-sub-preview {
+  font-size: 12px;
+  color: #5b6b63;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tasks-trash-meta {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.tasks-trash-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}

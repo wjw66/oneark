@@ -1,0 +1,188 @@
+/* M1-06 快记多形态弹窗与晨报阅读条 */
+.capture-kind-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid #dfe3d9;
+  background: #f3f4ee;
+  gap: 2px;
+}
+
+.capture-error-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: #faf0ef;
+  border: 1px solid #dfa6a1;
+  color: #8f2a26;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.capture-error-bar span {
+  width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.capture-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 18px 14px;
+  margin: 4px 0 12px;
+  border-radius: 12px;
+  border: 1.5px dashed #c8d2c9;
+  background: #f8f9f4;
+  transition: border-color 140ms ease-out, background-color 140ms ease-out;
+}
+
+.capture-dropzone.hover {
+  border-color: var(--pine);
+  background: #eaf4ee;
+}
+
+.capture-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.capture-file-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #e2e5db;
+  background: #fff;
+  font-size: 12.5px;
+}
+
+.capture-file-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.brief-frame-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.brief-reader-strip {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--line);
+  background: #fbfbf6;
+}
+
+.brief-reader-strip b {
+  font-size: 15px;
+  color: #16372d;
+}
+
+.brief-today-chip {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e3f1ea;
+  color: var(--pine);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+/* 应用内到期提醒横幅 */
+.reminder-banner-stack {
+  position: fixed;
+  top: 18px;
+  right: 20px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(390px, calc(100vw - 32px));
+}
+
+.reminder-banner {
+  background: var(--paper);
+  border: 1px solid #c9dbce;
+  border-left: 4px solid var(--pine);
+  border-radius: 14px;
+  padding: 13px 15px;
+  box-shadow: 0 12px 34px #142d2522;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reminder-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--pine);
+  font-weight: 600;
+}
+
+.reminder-banner b {
+  font-size: 14.5px;
+  color: var(--ink);
+}
+
+.reminder-banner-fallback {
+  font-size: 11.5px;
+  color: #8c5a14;
+  background: #fbf4e3;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.reminder-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 随手记 & Dream 归类提示 */
+.inbox-subtitle {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+
+.dream-pending-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f0f5f2;
+  color: #2f6353;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 500;
+  vertical-align: middle;
+}

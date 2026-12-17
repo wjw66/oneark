@@ -1,0 +1,323 @@
+import crypto from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import type { DataDb, PersistedAssetRecord } from '../storage/data-db';
+import type { IndexDb } from '../storage/index-db';
+import type {
+  DirectoryContainer,
+  ScanSummary,
+  SemanticRoleCode,
+  VaultChangeEvent,
+  VaultRenamedAsset,
+} from '../types';
+import { buildDynamicContainers, toDirContainerCode } from './catalog';
+import { scanVaultDisk } from './scanner';
+import { discoverAgentFrontmatterOutputs } from '../modules/dream/frontmatter-discovery';
+
+export interface SyncVaultOutput {
+  summary: ScanSummary;
+  containers: DirectoryContainer[];
+  changes: VaultChangeEvent;
+}
+
+export function syncRealVault(params: {
+  vaultRoot: string;
+  dataDb: DataDb;
+  indexDb: IndexDb;
+  incremental?: boolean;
+  report?: import('./scanner').ScanReport;
+}): SyncVaultOutput {
+  const { vaultRoot, dataDb, indexDb } = params;
+  const start = performance.now();
+  const now = new Date().toISOString();
+
+  const existingAssets = dataDb.listDiskAssets();
+  const scan =
+    params.report ??
+    scanVaultDisk(
+      vaultRoot,
+      params.incremental
+        ? new Map(existingAssets.filter((a) => !a.isMissing).map((a) => [a.relPath, a]))
+        : undefined,
+    );
+  const isBaselineScan = !dataDb.getBaselineEstablishedAt();
+  const roleOverrides = dataDb.getSetting<Record<string, SemanticRoleCode>>('container_roles') ?? {};
+
+  // Pre-build container metadata map to resolve semanticRole per scanned file.
+  const preCounts = new Map<string, { total: number; unread: number }>();
+  const preliminaryContainers = buildDynamicContainers({
+    vaultRoot,
+    topLevelDirs: scan.topLevelDirs,
+    roleOverrides,
+    countsByContainer: preCounts,
+  });
+  const roleByContainer = new Map<string, SemanticRoleCode>(
+    preliminaryContainers.map((c) => [c.containerCode, c.semanticRole]),
+  );
+  roleByContainer.set('root', 'root');
+
+  // Existing disk-backed assets (exclude inbox quick notes stored in .ark/inbox/).
+  const existingByPath = new Map<string, PersistedAssetRecord>(existingAssets.map((a) => [a.relPath, a]));
+  const scannedPathSet = new Set(scan.files.map((f) => f.relPath));
+
+  // Frequency maps of inodes & fingerprints in current scan to guard against blind merging of duplicates.
+  const fpFreq = new Map<string, number>();
+  const inoFreq = new Map<string, number>();
+  for (const f of scan.files) {
+    fpFreq.set(f.fingerprint, (fpFreq.get(f.fingerprint) ?? 0) + 1);
+    if (f.fsIno) {
+      inoFreq.set(f.fsIno, (inoFreq.get(f.fsIno) ?? 0) + 1);
+    }
+  }
+
+  // Disappeared active assets eligible for unique-inode (edit+rename) or unique-fingerprint rename migration.
+  const missingCandidates = existingAssets.filter((a) => !a.isMissing && !scannedPathSet.has(a.relPath));
+  const missingByFp = new Map<string, PersistedAssetRecord[]>();
+  const missingByIno = new Map<string, PersistedAssetRecord[]>();
+  for (const cand of missingCandidates) {
+    const arr = missingByFp.get(cand.fingerprint) ?? [];
+    arr.push(cand);
+    missingByFp.set(cand.fingerprint, arr);
+    if (cand.fsIno) {
+      const inoArr = missingByIno.get(cand.fsIno) ?? [];
+      inoArr.push(cand);
+      missingByIno.set(cand.fsIno, inoArr);
+    }
+  }
+
+  const migratedIds = new Set<string>();
+  const addedIds: string[] = [];
+  const updatedIds: string[] = [];
+  const renamed: VaultRenamedAsset[] = [];
+  let newlyDiscovered = 0;
+  let renamedCount = 0;
+  let missingCount = 0;
+
+  const upserts: Array<{
+    assetId: string;
+    relPath: string;
+    title: string;
+    containerCode: string;
+    containerLabel: string;
+    semanticRole: SemanticRoleCode;
+    fileTypeCode: (typeof scan.files)[number]['fileTypeCode'];
+    sizeBytes: number;
+    mtimeMs: number;
+    fsIno: string;
+    fingerprint: string;
+    body: string;
+    firstSeenAt: string;
+    lastSeenAt: string;
+    initialReadStatus?: 'unknown' | 'unread';
+  }> = [];
+
+  for (const file of scan.files) {
+    const containerCode = toDirContainerCode(file.topDir);
+    const semanticRole = roleByContainer.get(containerCode) ?? 'custom';
+    const existing = existingByPath.get(file.relPath);
+
+    if (existing) {
+      const contentChanged =
+        existing.isMissing ||
+        existing.fingerprint !== file.fingerprint ||
+        existing.sizeBytes !== file.sizeBytes ||
+        existing.fsIno !== file.fsIno ||
+        existing.mtimeMs !== file.mtimeMs;
+      if (contentChanged) updatedIds.push(existing.assetId);
+      if (params.incremental && !contentChanged) continue;
+      upserts.push({
+        assetId: existing.assetId,
+        relPath: file.relPath,
+        title: file.title,
+        containerCode,
+        containerLabel: file.topDir,
+        semanticRole,
+        fileTypeCode: file.fileTypeCode,
+        sizeBytes: file.sizeBytes,
+        mtimeMs: file.mtimeMs,
+        fsIno: file.fsIno,
+        fingerprint: file.fingerprint,
+        body: file.body,
+        firstSeenAt: existing.firstSeenAt,
+        lastSeenAt: now,
+      });
+      continue;
+    }
+
+    // Tier 1: Unique fs_ino migration (handles edit + rename simultaneously).
+    const inoCandidates = file.fsIno ? missingByIno.get(file.fsIno) : undefined;
+    if (
+      inoCandidates &&
+      inoCandidates.length === 1 &&
+      inoFreq.get(file.fsIno) === 1 &&
+      !migratedIds.has(inoCandidates[0].assetId)
+    ) {
+      const prev = inoCandidates[0];
+      migratedIds.add(prev.assetId);
+      renamedCount += 1;
+      renamed.push({ assetId: prev.assetId, oldRelPath: prev.relPath, newRelPath: file.relPath });
+      if (prev.fingerprint !== file.fingerprint) {
+        updatedIds.push(prev.assetId);
+      }
+      upserts.push({
+        assetId: prev.assetId,
+        relPath: file.relPath,
+        title: file.title,
+        containerCode,
+        containerLabel: file.topDir,
+        semanticRole,
+        fileTypeCode: file.fileTypeCode,
+        sizeBytes: file.sizeBytes,
+        mtimeMs: file.mtimeMs,
+        fsIno: file.fsIno,
+        fingerprint: file.fingerprint,
+        body: file.body,
+        firstSeenAt: prev.firstSeenAt,
+        lastSeenAt: now,
+      });
+      continue;
+    }
+
+    // Tier 2: Unique content fingerprint migration (handles atomic save-and-replace renames).
+    const candidates = missingByFp.get(file.fingerprint);
+    if (
+      candidates &&
+      candidates.length === 1 &&
+      fpFreq.get(file.fingerprint) === 1 &&
+      !migratedIds.has(candidates[0].assetId)
+    ) {
+      const prev = candidates[0];
+      migratedIds.add(prev.assetId);
+      renamedCount += 1;
+      renamed.push({ assetId: prev.assetId, oldRelPath: prev.relPath, newRelPath: file.relPath });
+      upserts.push({
+        assetId: prev.assetId,
+        relPath: file.relPath,
+        title: file.title,
+        containerCode,
+        containerLabel: file.topDir,
+        semanticRole,
+        fileTypeCode: file.fileTypeCode,
+        sizeBytes: file.sizeBytes,
+        mtimeMs: file.mtimeMs,
+        fsIno: file.fsIno,
+        fingerprint: file.fingerprint,
+        body: file.body,
+        firstSeenAt: prev.firstSeenAt,
+        lastSeenAt: now,
+      });
+      continue;
+    }
+
+    // Brand-new asset discovered on disk.
+    newlyDiscovered += 1;
+    const newAssetId = `ast_${crypto.randomUUID()}`;
+    addedIds.push(newAssetId);
+    upserts.push({
+      assetId: newAssetId,
+      relPath: file.relPath,
+      title: file.title,
+      containerCode,
+      containerLabel: file.topDir,
+      semanticRole,
+      fileTypeCode: file.fileTypeCode,
+      sizeBytes: file.sizeBytes,
+      mtimeMs: file.mtimeMs,
+      fsIno: file.fsIno,
+      fingerprint: file.fingerprint,
+      body: file.body,
+      firstSeenAt: now,
+      lastSeenAt: now,
+      initialReadStatus: isBaselineScan ? 'unknown' : 'unread',
+    });
+  }
+
+  const toMarkMissing = missingCandidates.filter((c) => !migratedIds.has(c.assetId)).map((c) => c.assetId);
+  missingCount = toMarkMissing.length;
+
+  const hadIndexFailure = dataDb.getSetting<boolean>('index_dirty');
+  const foldersChanged =
+    JSON.stringify(scan.topLevelDirs) !== JSON.stringify(dataDb.getSetting('top_level_dirs'));
+  const dirty = upserts.length + toMarkMissing.length > 0;
+  if (params.incremental && !dirty && !hadIndexFailure) {
+    const summary = dataDb.getScanSummary();
+    if (summary && !foldersChanged) {
+      return {
+        summary,
+        containers: dataDb.getContainersCache(),
+        changes: { addedIds, updatedIds, renamed, missingIds: [], summary },
+      };
+    }
+  }
+  dataDb.setSetting('index_dirty', true);
+  // Apply all updates atomically to data.db.
+  dataDb.applyDiskSyncBatch({
+    upserts,
+    markMissingIds: toMarkMissing,
+    establishBaselineAt: isBaselineScan ? now : null,
+    topLevelDirs: scan.topLevelDirs,
+  });
+
+  // Zero-JSON file-first discovery: automatically register Agent-generated Markdown outputs
+  // (`generatedBy: agent`) and quick-capture digests (`digestedFrom:`) directly from frontmatter.
+  if (upserts.length > 0) {
+    discoverAgentFrontmatterOutputs(dataDb, upserts, now);
+  }
+
+  const countsByContainer = dataDb.getContainerCounts();
+  const containers = buildDynamicContainers({
+    vaultRoot,
+    topLevelDirs: scan.topLevelDirs,
+    roleOverrides,
+    countsByContainer,
+  });
+
+  // Sync active docs into index.db in one transaction.
+  if (params.incremental && !hadIndexFailure) {
+    indexDb.applyChanges(
+      toMarkMissing,
+      upserts.map((d) => ({ ...d, fileType: d.fileTypeCode, category: d.containerCode })),
+    );
+  } else
+    indexDb.replaceAllDocuments(
+      dataDb.listDocs().map((d) => ({
+        assetId: d.assetId,
+        relPath: d.relPath,
+        title: d.title,
+        fileType: d.fileTypeCode,
+        category: d.containerCode,
+        sizeBytes: d.sizeBytes,
+        mtimeMs: d.mtimeMs,
+        body: d.body,
+      })),
+    );
+
+  dataDb.setSetting('index_dirty', false);
+  const summary: ScanSummary = {
+    scannedAt: now,
+    elapsedMs: +(performance.now() - start).toFixed(2),
+    isBaselineScan,
+    totalPhysicalFiles: scan.totalPhysicalFiles,
+    totalSupported: scan.files.length,
+    newlyDiscovered,
+    renamedCount,
+    missingCount,
+    skippedTotal: scan.skippedTotal,
+    skippedByReason: scan.skippedByReason,
+    skippedSamples: scan.skippedSamples,
+    containerCount: containers.length,
+  };
+
+  dataDb.saveScanSummary(summary);
+  dataDb.saveContainersCache(containers);
+
+  const changes: VaultChangeEvent = {
+    foldersChanged,
+    addedIds,
+    updatedIds,
+    renamed,
+    missingIds: toMarkMissing,
+    summary,
+  };
+
+  return { summary, containers, changes };
+}

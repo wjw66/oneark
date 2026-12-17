@@ -1,0 +1,135 @@
+/* 居中无闪烁弹窗（与定稿 27cc61deb724 完全一致） */
+dialog {
+  border: none;
+  max-width: min(520px, 100%);
+  width: 100%;
+  padding: 26px;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 18px;
+  box-shadow: 0 18px 56px #142d2526, 0 2px 10px #142d2510;
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: transparent;
+}
+
+dialog p {
+  margin: 14px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.9;
+}
+
+dialog .head {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 15px;
+}
+
+dialog .foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+  justify-content: flex-end;
+}
+
+dialog h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+dialog .tiny {
+  flex: none;
+}
+
+#modal {
+  border: 1px solid var(--line);
+}
+
+#modal.has-open-pop {
+  overflow: visible;
+}
+
+#modal:not(.comparison) {
+  width: min(480px, 100% - 28px);
+}
+
+#modal.comparison {
+  width: min(710px, 100% - 28px);
+  max-width: none;
+}
+
+input:where(:not([type="checkbox"])),
+textarea {
+  width: 100%;
+  background: #fff;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  padding: 12px;
+  margin: 10px 0;
+}
+
+textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+
+#compose label {
+  display: block;
+  margin: 14px 0 0;
+  font-weight: 600;
+}
+
+#compose label small {
+  font-weight: 400;
+}
+
+#compose input,
+#compose textarea {
+  display: block;
+  margin: 6px 0;
+}
+
+#compose input[type="date"] {
+  max-width: 100%;
+  min-width: 0;
+  appearance: none;
+}
+
+#compose .foot .btn {
+  min-width: 70px;
+}
+
+#compose .hint {
+  display: block;
+}
+
+.diff-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.diff-grid section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  background: #f1f0e9;
+  padding: 13px;
+  border-radius: 10px;
+}
+
+.diff-grid section + section {
+  background: #e9f2eb;
+}
+
+.diff-grid h3 {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.diff-grid p {
+  margin: 6px 0 0;
+}

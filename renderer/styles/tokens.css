@@ -1,0 +1,21 @@
+* {
+  box-sizing: border-box;
+}
+
+:root {
+  --bg: #f7f7f2;
+  --paper: #fffefa;
+  --ink: #23352f;
+  --muted: #63736e;
+  --line: #e6e8df;
+  --pine: #1b604f;
+  --pale: #e6f0e8;
+  --hot: #ab502c;
+  --sans: "PingFang SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --display: "SF Pro Display", "PingFang SC", -apple-system, BlinkMacSystemFont, "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --serif: var(--display);
+  --pressed: #e6e1d7;
+  --focus: #6a6052;
+  --ease-out: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --wash: #eef3eb;
+}
