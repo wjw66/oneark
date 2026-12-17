@@ -20,7 +20,13 @@ fs.writeFileSync(path.join(vault, 'reference.md'), [
   checklist, basics, '## 大纲测试', '### 可展开小节', '#### 深层小节', 'reader-check-482', technicalSample,
 ].join('\n\n'));
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let phase = 'starting Electron';
+const watchdog = setTimeout(() => {
+  console.error('Window smoke timed out during ' + phase);
+  app.exit(1);
+}, 50_000);
 async function verify() {
+  phase = 'mounting the synthetic vault';
   store.open(vault);
   registerIpcHandlers({
     store,
@@ -129,7 +135,9 @@ async function verify() {
     );
     await wait("!document.querySelector('dialog[open]')");
   };
+  phase = 'loading the workbench';
   await win.loadFile(path.resolve(__dirname, '../../dist/renderer/index.html'));
+  phase = 'rendering the reader and diagrams';
   await click('#filelist .file');
   await wait("document.body.innerText.includes('reader-check-482')");
   await wait("document.querySelector('.workspace .favorite-toggle:enabled')");
@@ -158,10 +166,12 @@ async function verify() {
   await click('.workspace .reading-pin');
   await wait("document.querySelector('.reader-toc [aria-label=\"折叠 大纲测试\"]')");
   await verifyChecklist('.reader-paper .md-prose');
+  phase = 'checking narrow focus layout';
   await verifyNarrowReader('.reader-paper .md-prose');
   await click('.workspace .reading-aa');
   await wait("document.querySelector('.reading-panel:popover-open')");
   await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  phase = 'saving favorites and quick actions';
   await wait("!document.querySelector('.reading-panel:popover-open') && document.querySelector('.reader-paper')");
   await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
   await click('#quickBtn');
@@ -184,6 +194,7 @@ async function verify() {
   await click('#nav button:nth-of-type(2)');
   await wait("document.body.innerText.includes('task-smoke')");
   await click('#nav button:nth-of-type(3)');
+  phase = 'checking Files workspace layout and search';
   await click('.files-main-pane .file-row button.file');
   await verifyChecklist('.files-prose-card .md-prose');
   await verifyNarrowReader('.files-prose-card .md-prose');
@@ -209,6 +220,7 @@ app
     app.exit(1);
   });
 app.on('quit', () => {
+  clearTimeout(watchdog);
   store.close();
   fs.rmSync(home, { recursive: true, force: true });
 });

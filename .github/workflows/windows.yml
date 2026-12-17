@@ -11,6 +11,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2025
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,6 +22,8 @@ jobs:
       - run: pnpm.cmd run typecheck
       - run: pnpm.cmd run build
       - run: node --test tests/desktop/favorites.test.mjs
+      - run: node --test tests/desktop/git-state.test.mjs
       - run: pnpm.cmd run test:vue
       - run: node tests/smoke/desktop-restart.cjs
       - run: pnpm.cmd run test:window
+        timeout-minutes: 2

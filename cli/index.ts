@@ -5,11 +5,17 @@ import { DatabaseSync } from 'node:sqlite';
 import { DataDb } from '../core/storage/data-db';
 import { checkVersion, DATA_SCHEMA_VERSION } from '../core/storage/migrations';
 import { executeTask } from '../core/modules/tasks/service';
+import { exportGitState, importGitState } from '../core/modules/sync/git-state';
 
 function main() {
   const [dir, op, consent] = process.argv.slice(2);
+  if (dir && op === 'export-state') return exportGitState(dir);
+  if (dir && op === 'import-state') {
+    if (consent !== '--apply') throw Error('导入会更新本机业务库，请核对快照后显式传入 --apply');
+    return importGitState(dir);
+  }
   if (!dir || !['status', 'create-todo', 'update-todo'].includes(op))
-    throw Error('Expected vault and status/create-todo/update-todo');
+    throw Error('Expected vault and status/create-todo/update-todo/export-state/import-state');
   const root = fs.realpathSync(dir);
   const file = path.join(root, '.ark', 'data.db');
   if (fs.realpathSync(file) !== file) throw Error('Workspace path mismatch');
