@@ -478,7 +478,7 @@ export function useReader({
     if (typeof ResizeObserver === 'undefined') return;
     if (!focusChromeResizeObs) {
       focusChromeResizeObs = new ResizeObserver(() => {
-        measureFocusChrome();
+        requestAnimationFrame(measureFocusChrome);
       });
     }
     if (prev) focusChromeResizeObs.unobserve(prev);

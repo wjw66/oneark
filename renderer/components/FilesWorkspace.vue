@@ -660,7 +660,7 @@ onMounted(() => {
   window.addEventListener('message', onWindowMessage);
   if (typeof ResizeObserver !== 'undefined') {
     chromeResizeObs = new ResizeObserver(() => {
-      measureChrome();
+      requestAnimationFrame(measureChrome);
     });
     if (chromeWrapRef.value) {
       chromeResizeObs.observe(chromeWrapRef.value);
