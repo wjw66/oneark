@@ -70,6 +70,7 @@ async function verify() {
       width, height, deviceScaleFactor: 1, mobile: false,
     });
     await wait('window.innerWidth === ' + width);
+    await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   };
   const click = async (selector) => {
     const expr = 'document.querySelector(' + JSON.stringify(selector) + ')';
@@ -104,12 +105,16 @@ async function verify() {
       const table = root.querySelector('.md-table-wrap');
       const image = root.querySelector('img.md-zoomable-img');
       return {
-        pageFits: document.documentElement.scrollWidth <= innerWidth && root.scrollWidth <= root.clientWidth + 1,
+        viewportWidth: innerWidth,
+        pageWidth: document.documentElement.scrollWidth,
+        proseWidth: root.clientWidth,
+        proseScrollWidth: root.scrollWidth,
         tableScrolls: table.scrollWidth > table.clientWidth && table.tabIndex === 0,
         inlineIcon: getComputedStyle(image).display === 'inline',
       };
     })()`);
-    assert.deepEqual(layout, { pageFits: true, tableScrolls: true, inlineIcon: true });
+    assert.ok(layout.pageWidth <= layout.viewportWidth && layout.proseScrollWidth <= layout.proseWidth + 1 &&
+      layout.tableScrolls && layout.inlineIcon, selector + ' ' + JSON.stringify(layout));
     if (selector.startsWith('.reader-paper')) {
       assert.ok(await run(`(() => {
         const actions = document.querySelector('.focus-chrome .workspace-actions');
