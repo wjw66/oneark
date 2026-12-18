@@ -15,9 +15,11 @@ fs.mkdirSync(vault);
 const checklist = fs.readFileSync(path.join(__dirname, 'reader-checklist.md'), 'utf8');
 const basics = fs.readFileSync(path.join(__dirname, 'reader-basics.md'), 'utf8');
 const technicalSample = fs.readFileSync(path.join(__dirname, 'technical-reader.md'), 'utf8');
-fs.writeFileSync(path.join(vault, 'reference.md'), [
+const markdown = [
   checklist, basics, '## 大纲测试', '### 可展开小节', '#### 深层小节', 'reader-check-482', technicalSample,
-].join('\n\n'));
+].join('\n\n');
+const expectedChecks = [...markdown.matchAll(/^\s*(?:[-*+] |\d+\. )\[[ xX]\]/gm)].length;
+fs.writeFileSync(path.join(vault, 'reference.md'), markdown);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let phase = 'starting Electron';
 const watchdog = setTimeout(() => {
@@ -91,7 +93,7 @@ async function verify() {
           rect.right < first.left && Math.abs(rect.top + rect.height/2 - first.top - first.height/2) < 4;
       });
     })()`);
-    assert.equal(results.length, 13);
+    assert.equal(results.length, expectedChecks);
     assert.ok(results.every(Boolean), 'Checklist markers must precede the first text line: ' + selector);
   };
   const verifyNarrowReader = async (selector) => {
