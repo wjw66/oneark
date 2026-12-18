@@ -119,15 +119,20 @@ function styleDiagram(svg: SVGSVGElement, palette: CSSStyleDeclaration, source: 
 
 // One observer follows the actual content width, including split view and font adjustments.
 const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
-  for (const { target, contentRect } of entries) {
-    const width = target.querySelector('svg')?.viewBox.baseVal.width;
-    if (!width || !contentRect.width) continue;
-    // Small overflows fit automatically. Preserve the original font size on extra-wide charts.
-    const overflow = width * .84 > contentRect.width;
-    target.classList.toggle('near-fit', !overflow);
-    target.closest('.md-mermaid')?.classList.toggle('can-fit', overflow);
-    target.setAttribute('tabindex', overflow ? '0' : '-1');
-  }
+  // Fitting a diagram changes its height. Apply layout updates after the observer's delivery.
+  requestAnimationFrame(() => {
+    for (const { target, contentRect } of entries) {
+      if (!target.isConnected || !contentRect.width) continue;
+      const width = target.querySelector('svg')?.viewBox.baseVal.width;
+      if (!width) continue;
+      // Small overflows fit automatically. Preserve the original font size on extra-wide charts.
+      const overflow = width * .84 > contentRect.width;
+      target.classList.toggle('near-fit', !overflow);
+      target.closest('.md-mermaid')?.classList.toggle('can-fit', overflow);
+      const tabIndex = overflow ? '0' : '-1';
+      if (target.getAttribute('tabindex') !== tabIndex) target.setAttribute('tabindex', tabIndex);
+    }
+  });
 });
 
 export function errorLine(error: unknown, source: string) {

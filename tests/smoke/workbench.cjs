@@ -48,12 +48,13 @@ async function verify() {
     },
   });
   const errors = [];
-  win.webContents.on('console-message', (_e, level, line) => {
-    if (level >= 3) {
-      errors.push(line);
-      console.error(line);
+  win.webContents.on('console-message', ({ level, message }) => {
+    if (level === 'error') {
+      errors.push(message);
+      console.error(message);
     }
   });
+  win.webContents.debugger.attach('1.3');
   const run = (code) => win.webContents.executeJavaScript(code);
   const wait = async (expr) => {
     for (let i = 0; i < 60; i++) {
@@ -61,6 +62,12 @@ async function verify() {
       await delay(70);
     }
     throw Error('Timeout ' + expr + ' ' + (await run('document.body.innerText.slice(-200)')));
+  };
+  const viewport = async (width, height) => {
+    await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: 1, mobile: false,
+    });
+    await wait('window.innerWidth === ' + width);
   };
   const click = async (selector) => {
     const expr = 'document.querySelector(' + JSON.stringify(selector) + ')';
@@ -88,8 +95,7 @@ async function verify() {
     assert.ok(results.every(Boolean), 'Checklist markers must precede the first text line: ' + selector);
   };
   const verifyNarrowReader = async (selector) => {
-    win.setContentSize(390, 844);
-    await wait('window.innerWidth === 390');
+    await viewport(390, 844);
     await verifyChecklist(selector);
     const layout = await run(`(() => {
       const root = document.querySelector(${JSON.stringify(selector)});
@@ -122,8 +128,7 @@ async function verify() {
       await click('.focus-chrome-reveal-zone');
       await wait("!document.querySelector('.focus-chrome').inert && document.activeElement.classList.contains('chrome-hide-btn')");
     }
-    win.setContentSize(1440, 900);
-    await wait('window.innerWidth === 1440');
+    await viewport(1440, 900);
   };
   const submit = async (text) => {
     await wait("document.querySelector('dialog[open] #draft')");
@@ -136,6 +141,7 @@ async function verify() {
   };
   phase = 'loading the workbench';
   await win.loadFile(path.resolve(__dirname, '../../dist/renderer/index.html'));
+  await viewport(1440, 900);
   phase = 'rendering the reader and diagrams';
   await click('#filelist .file');
   await wait("document.body.innerText.includes('reader-check-482')");
