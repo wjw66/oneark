@@ -5,7 +5,7 @@ import { ICON_PATHS } from '../../icons';
 import { matchesFavoriteDoc, type useFavorites } from './useFavorites';
 
 const props = defineProps<{ doc: WorkbenchDoc; model: ReturnType<typeof useFavorites>; locale: LocaleCode }>();
-const saved = computed(() => props.model.state.value?.items.some(item => matchesFavoriteDoc(item, props.doc)) ?? false);
+const saved = computed(() => props.model.state.value?.items.some(item => !item.archivedAt && matchesFavoriteDoc(item, props.doc)) ?? false);
 const label = computed(() => props.locale === 'en-US' ? (saved.value ? 'Remove favorite' : 'Save favorite')
   : (saved.value ? '取消收藏' : '收藏'));
 </script>

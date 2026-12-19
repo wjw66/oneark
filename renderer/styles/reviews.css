@@ -443,6 +443,201 @@
   padding: 18px 20px;
 }
 
+.knowledge-cycle .head {
+  flex-wrap: wrap;
+}
+
+.knowledge-cycle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.knowledge-cycle-actions b {
+  margin-inline-start: 4px;
+  color: var(--pine);
+}
+
+.knowledge-cycle-preview summary {
+  color: var(--pine);
+  cursor: pointer;
+}
+
+.knowledge-cycle-preview ul {
+  margin: 8px 0;
+  padding-inline-start: 18px;
+}
+
+.knowledge-cycle-preview button {
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.project-weekly-review summary {
+  color: var(--ink);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.project-weekly-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.project-weekly-filters label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.project-weekly-filters :is(select, input) {
+  width: 100%;
+  max-width: 320px;
+}
+
+.project-weekly-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.project-weekly-columns section {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.project-weekly-columns h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.project-weekly-columns ul {
+  margin: 8px 0 0;
+  padding-inline-start: 16px;
+}
+
+.project-weekly-review .link {
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.project-weekly-review :is(time, .project-weekly-note, .project-weekly-period) {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.project-weekly-review time {
+  display: block;
+}
+
+.project-verification {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 12px;
+}
+
+.project-verification .head,
+.project-verification .flex {
+  flex-wrap: wrap;
+}
+
+.project-verification-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+}
+
+.project-verification-list > li {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+
+.project-verification-list time {
+  display: inline;
+}
+
+.project-verification-controls,
+.project-verification-form {
+  margin: 8px 0;
+}
+
+.project-verification-form fieldset {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+
+.project-verification-form label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.project-verification-form :is(input, select, textarea) {
+  width: 100%;
+}
+
+.reading-review summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.reading-review-dialog {
+  width: min(720px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: clamp(16px, 4vw, 28px);
+  overflow: auto;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+.reading-review-dialog::backdrop {
+  background: rgb(17 31 25 / 42%);
+}
+
+.reading-review-dialog .head,
+.reading-review-dialog .flex {
+  flex-wrap: wrap;
+}
+
+.reading-review-source,
+.reading-review-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reading-review-source {
+  max-height: 38dvh;
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.reading-feedback-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 800px) {
+  .project-weekly-columns {
+    grid-template-columns: 1fr;
+  }
+}
+
 .prompt-cards-list {
   display: flex;
   flex-direction: column;

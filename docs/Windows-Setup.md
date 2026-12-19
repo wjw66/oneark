@@ -7,10 +7,20 @@
 - Node.js 24 LTS，安装后让 `node.exe` 和 `npm.cmd` 可从 PATH 调用。依赖锁定到仓库内的 `pnpm-lock.yaml`。Electron 由 pnpm 随依赖安装。
 - 首次安装需要访问 npm registry 和 Electron 官方下载地址。
 
-## 获取源码并编译
+## 便携版与源码版
+
+Windows x64 便携版需完整解压，双击 `OneArk.exe` 启动。先在脱敏库验证。使用下文命令行功能时需安装 Node.js 24，在解压后的 OneArk 目录下将 `dist/cli/index.js` 替换为 `resources/app/dist/cli/index.js`。例如在桌面程序打开测试库并完全退出后运行以下只读命令。
 
 ```powershell
-git clone https://github.com/wjw66/oneark.git
+node .\resources\app\dist\cli\index.js "D:\知识库\example-vault" status
+```
+
+## 获取源码并编译
+
+以下为 M4-03 验证分支。使用源码压缩包时，解压并进入含 package.json 的目录，从检查 Node 版本开始。
+
+```powershell
+git clone --branch verify/m4-03 --single-branch https://github.com/wjw66/oneark.git
 cd oneark
 node --version
 npm.cmd install -g pnpm@11.28.5
@@ -67,10 +77,38 @@ Mac 使用相同的 Node 和 Git 命令，Shell 变量改为 `vault="/path/to/ex
 ## 验证本次编译
 
 ```powershell
-node --test tests/desktop/favorites.test.mjs
-node --test tests/desktop/git-state.test.mjs
-pnpm.cmd run test:vue
+pnpm.cmd test
 node tests/smoke/desktop-restart.cjs
+pnpm.cmd run test:window
 ```
 
-GitHub 的 **Windows source build** 工作流也执行上述编译与收藏回归。查看结果请到仓库的 Actions 页面。
+GitHub 的 **Desktop cross-platform verification** 工作流在 Windows 和 Mac 执行源码构建、业务回归及原生窗口测试。查看结果请到仓库的 Actions 页面。
+
+## 完整备份与新目录恢复
+
+先从托盘完全退出 OneArk，并停掉其他写入此库的工具。在已完成构建的 OneArk 仓库执行，以下两个目标目录需为新目录，父目录需存在。
+
+```powershell
+node dist/cli/index.js "D:\知识库\example-vault" backup-workspace "E:\备份\oneark-2026-12-19"
+node dist/cli/index.js "E:\备份\oneark-2026-12-19" restore-workspace "D:\知识库\恢复验收"
+pnpm.cmd exec electron . --vault "D:\知识库\恢复验收"
+```
+
+Mac 使用相同的 Node 命令和本机目录，启动命令用 `pnpm exec electron . --vault "/你的路径/恢复验收"`。备份内的 `vault` 目录可直接阅读，含原件、收藏、业务库、随手记及审批和撤回历史。恢复重建索引。完整备份包含知识库私密内容，放在本人控制的本地或私有存储。
+
+Dream 已完成的产物及任务状态随完整备份恢复。未提交的回执暂存在原机。换到新目录后，若项目任务提示 `busy` 且原机任务已停，可释放已知旧批次或等它过期，再领取新批次；新批次会准备本机的回执目录。两台设备继续按顺序交接工作库。
+
+## 外部定时归纳
+
+WorkBuddy 的随手记归纳、工作成果沉淀和项目周复盘分别配置，见 [WorkBuddy-Dream.md](WorkBuddy-Dream.md)。以下旧命令继续用于随手记独立调度。
+
+先在「AI 工作成果 → 知识库循环 → 定时归纳交接」启用本库的外部领取，再由有本机工作区访问权限的调度器运行。以下命令对 Mac 和 Windows 相同，替换知识库路径。
+
+```text
+node dist/cli/index.js "<vault>" digest-status --apply
+node dist/cli/index.js "<vault>" digest-claim --apply
+node dist/cli/index.js "<vault>" digest-finish --apply "<batchId>"
+node dist/cli/index.js "<vault>" digest-release --apply "<batchId>"
+```
+
+仅在 `claimed` 时处理返回的源文件。沿用手动归纳的文件交接格式，生成带 `digestedFrom` 的 Markdown，由桌面扫描吸收，再用本轮 `batchId` 确认。看到 `awaiting-evidence` 时检查桌面归纳记录和输入变化。中断可释放，30 分钟未完成可由下一次运行重新领取。回传状态不会直接批准记忆或新增正式待办。

@@ -6,8 +6,20 @@ export interface FavoriteFolder {
 }
 
 type FavoriteTarget =
-  | { kind: 'url'; url: string }
-  | { kind: 'document'; relPath: string; assetId: string };
+  | { kind: 'url'; url: string; linkCheck?: FavoriteLinkCheck }
+  | { kind: 'document'; relPath: string; assetId: string; reviewedVersion?: string };
+
+export interface FavoriteLinkCheck {
+  checkedAt: string;
+  outcome: 'reachable' | 'gone' | 'unknown';
+  status?: number;
+}
+
+export interface FavoriteDocumentSource {
+  relPath: string;
+  assetId: string;
+  version: string;
+}
 
 export type Favorite = FavoriteTarget & {
   id: string;
@@ -16,6 +28,7 @@ export type Favorite = FavoriteTarget & {
   tags: string[];
   note: string;
   createdAt: string;
+  archivedAt?: string;
 };
 
 export interface FavoriteCollection {
@@ -25,6 +38,7 @@ export interface FavoriteCollection {
 
 export interface FavoriteSnapshot extends FavoriteCollection {
   revision: string;
+  sources?: Record<string, FavoriteDocumentSource | null>;
 }
 
 export function favoriteUrl(raw: string): string {

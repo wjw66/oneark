@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { readFavorites, writeFavorites } = require('../../dist/core/modules/favorites/store.js');
+const { checkFavoriteLink } = require('../../dist/core/modules/favorites/link-check.js');
 const fixture = {
   folders: [
     { id: 'onboarding', title: '入职', parentId: null },
@@ -57,5 +58,26 @@ test('favorites reject corrupt edits and keep the current Git file intact', () =
     assert.equal(fs.readFileSync(path.join(root, name), 'utf8'), conflict);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('link checks pin the resolved public address and distinguish missing from uncertain', async () => {
+  const publicHost = async () => [{ address: '93.184.216.34', family: 4 }];
+  for (const [status, outcome] of [[204, 'reachable'], [302, 'unknown'], [403, 'unknown'], [404, 'gone'], [410, 'gone'], [503, 'unknown']]) {
+    const result = await checkFavoriteLink('https://example.org/source', publicHost, async (url, address, family) => {
+      assert.equal(url.pathname, '/source');
+      assert.equal(address, '93.184.216.34');
+      assert.equal(family, 4);
+      return status;
+    });
+    assert.equal(result.outcome, outcome);
+    assert.equal(result.status, status);
+  }
+  for (const [address, family] of [['127.0.0.1', 4], ['169.254.10.1', 4], ['::1', 6], ['::ffff:127.0.0.1', 6], ['fc00::1', 6]]) {
+    let attempted = false;
+    const mixed = async () => [...await publicHost(), { address, family }];
+    const result = await checkFavoriteLink('https://example.org', mixed, async () => { attempted = true; return 200; });
+    assert.equal(result.outcome, 'unknown');
+    assert.equal(attempted, false);
   }
 });

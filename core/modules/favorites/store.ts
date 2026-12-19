@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { favoriteUrl, type Favorite, type FavoriteCollection, type FavoriteFolder, type FavoriteSnapshot } from '../../../contracts/favorites';
+import type { DataDb } from '../../storage/data-db';
 
 const name = '.oneark-favorites.json';
 
@@ -27,6 +28,12 @@ function id(value: unknown): string {
   const key = string(value, 80);
   if (!/^[a-zA-Z0-9_-]+$/.test(key)) invalid();
   return key;
+}
+
+function date(value: unknown): string {
+  const text = string(value, 30);
+  if (!Number.isFinite(Date.parse(text))) invalid();
+  return text;
 }
 
 function validate(value: unknown): FavoriteCollection {
@@ -58,21 +65,33 @@ function validate(value: unknown): FavoriteCollection {
     const folderId = item.folderId === null ? null : id(item.folderId);
     const itemId = id(item.id);
     const title = string(item.title, 240);
-    const createdAt = string(item.createdAt, 30);
+    const createdAt = date(item.createdAt);
     if (!title || itemIds.has(itemId) || (folderId && !byId.has(folderId))
-      || !Array.isArray(item.tags) || !Number.isFinite(Date.parse(createdAt))) invalid();
+      || !Array.isArray(item.tags)) invalid();
     itemIds.add(itemId);
     const common = {
       id: itemId, folderId, title, createdAt, note: string(item.note, 2000),
+      ...(item.archivedAt === undefined ? {} : { archivedAt: date(item.archivedAt) }),
       tags: [...new Set(item.tags.map(tag => string(tag, 40)).filter(Boolean))],
     };
     let result: Favorite;
     if (item.kind === 'url') {
       result = { ...common, kind: 'url', url: favoriteUrl(string(item.url, 4096)) };
+      if (item.linkCheck !== undefined) {
+        const { checkedAt, outcome, status } = record(item.linkCheck);
+        if (outcome !== 'reachable' && outcome !== 'gone' && outcome !== 'unknown') invalid();
+        if (status !== undefined && (typeof status !== 'number' || !Number.isInteger(status) || status < 100 || status > 599)) invalid();
+        result.linkCheck = { checkedAt: date(checkedAt), outcome, status };
+      }
     } else if (item.kind === 'document') {
       const relPath = string(item.relPath, 4096);
       if (/[:\\\x00]/.test(relPath) || relPath.split('/').some(part => !part || part === '.' || part === '..')) invalid();
       result = { ...common, kind: 'document', relPath, assetId: id(item.assetId) };
+      if (item.reviewedVersion !== undefined) {
+        const version = string(item.reviewedVersion, 64);
+        if (!/^[0-9a-f]{64}$/.test(version)) invalid();
+        result.reviewedVersion = version;
+      }
     } else {
       invalid();
     }
@@ -96,8 +115,17 @@ export function readFavorites(vault: string): FavoriteSnapshot {
   return { ...validate(parsed), revision: createHash('sha256').update(raw).digest('hex') };
 }
 
-export function writeFavorites(vault: string, input: FavoriteSnapshot): FavoriteSnapshot {
+export function writeFavorites(vault: string, input: FavoriteSnapshot, db?: DataDb): FavoriteSnapshot {
   const { folders, items } = validate(input);
+  if (db) {
+    const prior = new Set(readFavorites(vault).items.map(item => item.id));
+    for (const item of items) {
+      if (item.kind === 'document' && !prior.has(item.id) && !item.reviewedVersion) {
+        const source = db.getDocPreviewMeta(item.assetId);
+        if (source?.relPath === item.relPath && source.fingerprint) item.reviewedVersion = source.fingerprint;
+      }
+    }
+  }
   const raw = JSON.stringify({ version: 1, folders, items }, null, 2) + '\n';
   if (Buffer.byteLength(raw) > 8 * 1024 * 1024) invalid();
   const temp = path.join(vault, `${name}.${randomUUID()}.tmp`);
@@ -111,4 +139,16 @@ export function writeFavorites(vault: string, input: FavoriteSnapshot): Favorite
     fs.rmSync(temp, { force: true });
   }
   return { folders, items, revision: createHash('sha256').update(raw).digest('hex') };
+}
+
+export function withFavoriteSources(snapshot: FavoriteSnapshot, db: DataDb): FavoriteSnapshot {
+  const documents = snapshot.items.filter(item => item.kind === 'document');
+  if (!documents.length) return snapshot;
+  const active = db.listDiskAssets().filter(asset => !asset.isMissing);
+  const byId = new Map(active.map(asset => [asset.assetId, asset]));
+  const byPath = new Map(active.map(asset => [asset.relPath, asset]));
+  return { ...snapshot, sources: Object.fromEntries(documents.map(item => {
+    const source = byId.get(item.assetId) ?? byPath.get(item.relPath);
+    return [item.id, source ? { relPath: source.relPath, assetId: source.assetId, version: source.fingerprint } : null];
+  })) };
 }

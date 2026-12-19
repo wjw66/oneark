@@ -11,8 +11,15 @@ import type {
 } from '../contracts';
 import { dialog, ipcMain, shell } from 'electron';
 import { StorageError } from './storage/data-db';
-import { FavoriteStoreError, readFavorites, writeFavorites } from '../core/modules/favorites/store';
+import { FavoriteStoreError, readFavorites, withFavoriteSources, writeFavorites } from '../core/modules/favorites/store';
+import { checkFavoriteLink } from '../core/modules/favorites/link-check';
+import { digestScheduleStatus, setDigestSchedule } from '../core/modules/dream/digest-schedule';
 import type { FavoriteSnapshot } from '../contracts/favorites';
+import type { ProjectVerificationCommand } from '../contracts/project-verification';
+import { listProjectVerifications, updateProjectVerification } from '../core/modules/verification/project-verification';
+import type { ReadingReviewCommand } from '../contracts/reading-review';
+import { listReadingReviews, readingRemindersEnabled, readingReviewSnapshot, setReadingReminders,
+  updateReadingReview } from '../core/modules/reader/reading-review';
 import type { WorkspaceStore } from './storage/workspace-store';
 import {
   fail,
@@ -106,10 +113,35 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
       }
     });
   }
-  scoped('favorites:list', () => ok(readFavorites(ctx.store.getVaultPath())));
+  const listFavorites = () => withFavoriteSources(readFavorites(ctx.store.getVaultPath()), ctx.store.getDataDb());
+  scoped('favorites:list', () => ok(listFavorites()));
   scoped<FavoriteSnapshot>('favorites:save', (_event, input) => {
     if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法修改收藏');
-    return ok(writeFavorites(ctx.store.getVaultPath(), input));
+    const db = ctx.store.getDataDb();
+    return ok(withFavoriteSources(writeFavorites(ctx.store.getVaultPath(), input, db), db));
+  });
+  let checkingFavoriteLink = false;
+  scoped<{ id: string; revision: string }>('favorites:check-link', async (_event, body, command) => {
+    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法记录检查');
+    if (checkingFavoriteLink) return fail('LINK_CHECK_BUSY', '已有网址正在检查');
+    const vault = ctx.store.getVaultPath();
+    try {
+      const snapshot = readFavorites(vault);
+      if (body?.revision !== snapshot.revision) return fail('FAVORITES_CHANGED', '收藏已变化，请刷新后重试');
+      const item = snapshot.items.find(row => row.id === body.id);
+      if (item?.kind !== 'url') return fail('LINK_NOT_FOUND', '找不到这条网址收藏');
+      checkingFavoriteLink = true;
+      item.linkCheck = await checkFavoriteLink(item.url);
+      if (!ctx.store.isOpen() || ctx.store.getVaultPath() !== vault ||
+        ctx.store.getDataDb().getWorkspaceId() !== command.workspaceId || ctx.store.getHealth()?.readOnly) {
+        return fail('WORKSPACE_CHANGED', '工作空间已变化，请刷新后重试');
+      }
+      return ok(withFavoriteSources(writeFavorites(vault, snapshot), ctx.store.getDataDb()));
+    } catch (error) {
+      return errorResponse(error, 'LINK_CHECK_FAILED');
+    } finally {
+      checkingFavoriteLink = false;
+    }
   });
   ipcMain.handle('app:get-state', () => {
     const payload: AppStatePayload = {
@@ -403,6 +435,27 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
 
   scoped('workbench:list-goals', () => ok(ctx.store.getDataDb().goals.list()));
   scoped('workbench:goal-overview', () => ok(ctx.store.getDataDb().goals.overview()));
+  scoped('workbench:list-reading-reviews', () => ok(listReadingReviews(ctx.store.getDataDb())));
+  scoped('workbench:reading-reminders', () => ok(readingRemindersEnabled(ctx.store.getDataDb())));
+  scoped<{ enabled: boolean }>('workbench:set-reading-reminders', (_evt, body) => {
+    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法修改提醒');
+    if (typeof body?.enabled !== 'boolean') return fail('INVALID_READING_REVIEW', '请选择启用或停用提醒');
+    return ok(setReadingReminders(ctx.store.getDataDb(), body.enabled));
+  });
+  scoped('workbench:reading-review-snapshot', (_evt, body: { id: string; attemptId: string }) =>
+    ok(readingReviewSnapshot(ctx.store.getDataDb(), body?.id, body?.attemptId)),
+  );
+  scoped('workbench:update-reading-review', (_evt, body: ReadingReviewCommand, context) => {
+    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法保存回顾。');
+    return ok(updateReadingReview(ctx.store.getDataDb(), ctx.store.getVaultPath(), { ...context, actor: 'user' }, body));
+  });
+  scoped('workbench:list-project-verifications', (_evt, body: { projectPath: string }) =>
+    ok(listProjectVerifications(ctx.store.getDataDb(), body?.projectPath)),
+  );
+  scoped('workbench:update-project-verification', (_evt, body: ProjectVerificationCommand, context) => {
+    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法保存项目验证。');
+    return ok(updateProjectVerification(ctx.store.getDataDb(), { ...context, actor: 'user' }, body));
+  });
   scoped('workbench:goal-history', (_evt, body: { goalId: string }) =>
     ok(ctx.store.getDataDb().goals.history(body?.goalId)),
   );
@@ -571,6 +624,12 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
   });
 
   // M2-01 Dream handoff, review proposals & activity center
+  scoped('dream:digest-schedule', () => ok(digestScheduleStatus(ctx.store.getDataDb())));
+  scoped<{ enabled: boolean }>('dream:set-digest-schedule', (_event, body) => {
+    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法修改定时归纳');
+    if (typeof body?.enabled !== 'boolean') return fail('INVALID_DREAM_SCHEDULE', '请选择启用或暂停归纳');
+    return ok(setDigestSchedule(ctx.store.getDataDb(), body.enabled));
+  });
   ipcMain.handle('dream:get-activity', () => {
     try {
       return ok(ctx.store.getDreamActivitySnapshot());

@@ -10,11 +10,7 @@ import { DEMO_GOAL, DEMO_REFLECTION, DEMO_SAMPLE_DAY, EMPTY_GOAL, EMPTY_REFLECTI
 
 import { StorageError } from './errors';
 import type { DataDb } from './data-db';
-function todayIsoDate(): string {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
+import { localDay } from '../util/local-day';
 
 export class WorkbenchQueries {
   constructor(
@@ -87,7 +83,7 @@ export class WorkbenchQueries {
   }
 
   getSampleDay() {
-    return this.owner.getMode() === 'demo' ? DEMO_SAMPLE_DAY : todayIsoDate();
+    return this.owner.getMode() === 'demo' ? DEMO_SAMPLE_DAY : localDay(new Date());
   }
 
   getWorkbenchSnapshot(includeBody = true): WorkbenchSnapshot {

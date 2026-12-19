@@ -46,7 +46,7 @@ function writeAtomic(file: string, data: Buffer | string): void {
   }
 }
 
-function assertClosed(ark: string): void {
+export function assertWorkspaceClosed(ark: string): void {
   for (const name of ['data.db', 'index.db']) {
     for (const suffix of ['-wal', '-shm', '-journal']) {
       if (fs.lstatSync(path.join(ark, name + suffix), { throwIfNoEntry: false })) {
@@ -102,7 +102,7 @@ function context(vault: string) {
   const sharedDir = path.join(root, '.oneark-state');
   dir(ark);
   dir(sharedDir);
-  assertClosed(ark);
+  assertWorkspaceClosed(ark);
   assertGitClean(root);
   const markerFile = path.join(ark, 'git-state.json');
   const localFile = path.join(ark, 'data.db');
@@ -120,7 +120,7 @@ export function exportGitState(vault: string) {
     throw Error('Git 已有另一份业务快照，请先核对并导入，当前版本未被覆盖');
   }
   validate(local);
-  assertClosed(ark);
+  assertWorkspaceClosed(ark);
   assertGitClean(root);
   if (!unchanged(localFile, localSha) || !unchanged(sharedFile, sharedSha)) throw Error('业务库或 Git 快照刚刚变化，请重新核对');
   if (sharedSha !== localSha) {
@@ -145,7 +145,7 @@ export function importGitState(vault: string) {
     if (validate(local) !== workspaceId) throw Error('工作空间不一致，已保留两端数据');
   }
 
-  assertClosed(ark);
+  assertWorkspaceClosed(ark);
   assertGitClean(root);
   if (!unchanged(localFile, localSha) || !unchanged(sharedFile, sharedSha)) throw Error('业务库或 Git 快照刚刚变化，请重新核对');
   fs.mkdirSync(ark, { recursive: true, mode: 0o700 });

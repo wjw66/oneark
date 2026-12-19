@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import type { ToneCode } from '../../../contracts';
+import { isExcludedProjectName } from '../../../contracts/project-verification';
 import type { DataDb } from '../../storage/data-db';
 
 export interface ParsedAgentFrontmatter {
   generatedByAgent: boolean;
+  publishArtifact: boolean;
   title?: string;
   subtitle?: string;
   toneCode?: ToneCode;
@@ -104,6 +106,7 @@ export function parseAgentFrontmatter(markdownBody: string): ParsedAgentFrontmat
   const rawTone = (scalars.get('tone') ?? scalars.get('tonecode') ?? '').toLowerCase() as ToneCode;
   return {
     generatedByAgent: true,
+    publishArtifact: scalars.get('artifact')?.toLowerCase() !== 'false',
     title: scalars.get('title') || undefined,
     subtitle: scalars.get('subtitle') || scalars.get('summary') || undefined,
     toneCode: ALLOWED_TONES.has(rawTone) ? rawTone : undefined,
@@ -131,6 +134,23 @@ export function resolveCaptureAssetId(
   return byInboxName?.assetId ?? '';
 }
 
+export function recordFileFirstCaptureDigest(
+  dataDb: DataDb,
+  captureAssetId: string,
+  relPath: string,
+  title: string,
+  meta: ParsedAgentFrontmatter,
+  now: string,
+): boolean {
+  const digestId = 'dig_fm_' + crypto.createHash('sha256').update(`${captureAssetId}:${relPath}`).digest('hex').slice(0, 12);
+  return dataDb.dream.upsertCaptureDigest({
+    digestId, captureAssetId, targetDocPath: relPath,
+    summary: meta.digestSummary || `已整合至《${meta.title || title}》`,
+    diffSummary: meta.diffSummary || '',
+    reviewId: '', now, allowRevisedDigest: true,
+  });
+}
+
 export function discoverAgentFrontmatterOutputs(
   dataDb: DataDb,
   docs: Array<{
@@ -149,48 +169,37 @@ export function discoverAgentFrontmatterOutputs(
   for (const doc of docs) {
     if (doc.fileTypeCode !== 'md' || !doc.body) continue;
     const normRel = doc.relPath.replaceAll('\\', '/');
-    if (normRel.startsWith('.ark/')) continue;
+    if (normRel.split('/').some(part => part.startsWith('.') || isExcludedProjectName(part.trim()))) continue;
 
     const meta = parseAgentFrontmatter(doc.body);
     if (!meta) continue;
 
-    const artifactId = `art_fm_${crypto.createHash('sha256').update(normRel).digest('hex').slice(0, 12)}`;
-    const insertedArt = dataDb.dream.upsertArtifact({
-      artifactId,
-      title: meta.title || doc.title || path.basename(normRel, path.extname(normRel)),
-      subtitle: meta.subtitle || normRel,
-      iconName: 'star',
-      toneCode: meta.toneCode ?? 'sage',
-      targetDocId: doc.assetId,
-      runId: '',
-      relPath: normRel,
-      sourceIds: [...new Set([...meta.sources, ...meta.digestedFrom])],
-      isAgentGenerated: true,
-      now,
-    });
-    if (insertedArt) discoveredArtifacts++;
+    if (meta.publishArtifact) {
+      const artifactId = `art_fm_${crypto.createHash('sha256').update(normRel).digest('hex').slice(0, 12)}`;
+      const insertedArt = dataDb.dream.upsertArtifact({
+        artifactId,
+        title: meta.title || doc.title || path.basename(normRel, path.extname(normRel)),
+        subtitle: meta.subtitle || normRel,
+        iconName: 'star',
+        toneCode: meta.toneCode ?? 'sage',
+        targetDocId: doc.assetId,
+        runId: '',
+        relPath: normRel,
+        sourceIds: [...new Set([...meta.sources, ...meta.digestedFrom])],
+        isAgentGenerated: true,
+        now,
+      });
+      if (insertedArt) discoveredArtifacts++;
+    }
 
     if (meta.digestedFrom.length > 0) {
       if (!allActiveCache) {
-        allActiveCache = dataDb.listAllActiveAssets();
+        allActiveCache = dataDb.listAllActiveAssets().filter(asset => asset.isInbox);
       }
       for (const captureRef of meta.digestedFrom) {
         const captureAssetId = resolveCaptureAssetId(allActiveCache, captureRef);
         if (!captureAssetId) continue;
-        const digestId = `dig_fm_${crypto
-          .createHash('sha256')
-          .update(`${captureAssetId}:${normRel}`)
-          .digest('hex')
-          .slice(0, 12)}`;
-        const insertedDig = dataDb.dream.upsertCaptureDigest({
-          digestId,
-          captureAssetId,
-          targetDocPath: normRel,
-          summary: meta.digestSummary || `已整合至《${meta.title || doc.title}》`,
-          diffSummary: meta.diffSummary || '',
-          reviewId: '',
-          now,
-        });
+        const insertedDig = recordFileFirstCaptureDigest(dataDb, captureAssetId, normRel, doc.title, meta, now);
         if (insertedDig) discoveredDigests++;
       }
     }

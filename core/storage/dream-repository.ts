@@ -661,12 +661,21 @@ export class DreamRepository {
     diffSummary: string;
     reviewId: string;
     now: string;
+    allowRevisedDigest?: boolean;
   }): boolean {
     this.owner.ensureOpen();
     const existing = this.db
-      .prepare('SELECT 1 FROM capture_digests WHERE digest_id = ?')
+      .prepare('SELECT status, diff_summary FROM capture_digests WHERE digest_id = ?')
       .get(input.digestId);
-    if (existing) return false;
+    if (existing) {
+      if (!input.allowRevisedDigest || existing.status !== 'dismissed' ||
+        !input.diffSummary || existing.diff_summary === input.diffSummary) return false;
+      this.db.prepare(
+        `UPDATE capture_digests SET summary = ?, diff_summary = ?, status = 'pending_review', updated_at = ?
+         WHERE digest_id = ?`,
+      ).run(input.summary, input.diffSummary, input.now, input.digestId);
+      return true;
+    }
     this.db
       .prepare(
         `INSERT INTO capture_digests(digest_id, capture_asset_id, target_doc_path, summary, diff_summary, review_id, status, created_at, updated_at)

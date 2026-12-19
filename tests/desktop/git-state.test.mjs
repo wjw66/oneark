@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { WorkspaceStore } = require('../../dist/core/workspace/store');
 const { exportGitState, importGitState } = require('../../dist/core/modules/sync/git-state');
+const { setDigestSchedule } = require('../../dist/core/modules/dream/digest-schedule');
+const { readFavorites, writeFavorites } = require('../../dist/core/modules/favorites/store');
 
 function copySnapshot(from, to) {
   const folder = '.oneark-state';
@@ -17,7 +19,7 @@ function copySnapshot(from, to) {
   fs.copyFileSync(path.join(from, folder, 'workspace.snapshot'), path.join(to, folder, 'workspace.snapshot'));
 }
 
-test('the Windows guide commands transfer state using Git', () => {
+test('the Windows guide commands transfer state, nested favorites and Dream receipts using Git', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-git-transfer-'));
   const remote = path.join(root, '远程仓库.git');
   const source = path.join(root, '电脑一');
@@ -36,17 +38,38 @@ test('the Windows guide commands transfer state using Git', () => {
     fs.writeFileSync(path.join(source, '资料.md'), '# 共享资料\n');
     store.open(source);
     store.createTodo({ title: '实际 Git 交接' });
+    const db = store.getDataDb();
+    const capture = store.createQuickCapture({ requestId: 'git-inbox', kind: 'text', text: '同一条判断。' }).docs[0];
+    setDigestSchedule(db, true);
+    writeFavorites(source, {
+      revision: readFavorites(source).revision,
+      folders: [{ id: 'parent', title: '现场配置', parentId: null, purpose: '用资料恢复开发环境' },
+        { id: 'child', title: '工具', parentId: 'parent' }],
+      items: [{ id: 'reference', folderId: 'child', title: '安装说明', kind: 'url',
+        url: 'https://example.org/setup', note: '', tags: [], createdAt: new Date().toISOString() }],
+    });
     store.close();
+    const { batch } = JSON.parse(run(source, 'dream-claim', 'inbox'));
+    fs.writeFileSync(path.join(source, batch.receiptPath), JSON.stringify({
+      outcomes: [{ path: capture.relPath, state: 'no-value', reason: '此前已登记相同判断' }],
+    }));
+    assert.equal(JSON.parse(run(source, 'dream-finish', 'inbox', batch.batchId, '--receipt')).state, 'completed');
     run(source, 'export-state');
-    git(source, 'add', '--', snapshot, '资料.md');
+    git(source, 'add', '--', snapshot, '资料.md', '.oneark-favorites.json', capture.relPath);
     commit(source, 'Save workspace state');
     git(source, 'push', 'origin', 'main');
 
     git(root, 'clone', remote, target);
-    assert.ok(!fs.existsSync(path.join(target, '.ark')));
+    assert.ok(!fs.existsSync(path.join(target, '.ark', 'data.db')));
     run(target, 'import-state', '--apply');
     store.open(target);
     assert.ok(store.getWorkbenchSnapshot().todos.some(item => item.title === '实际 Git 交接'));
+    assert.equal(readFavorites(target).folders.find(row => row.id === 'child').parentId, 'parent');
+    assert.equal(readFavorites(target).folders.find(row => row.id === 'parent').purpose, '用资料恢复开发环境');
+    assert.equal(readFavorites(target).items[0].folderId, 'child');
+    assert.equal(store.getDataDb().dream.listProcessedSources('inbox', 'v1').get(capture.assetId)?.errorMessage, '此前已登记相同判断');
+    assert.equal(JSON.parse(run(target, 'dream-claim', 'inbox')).state, 'already-completed');
+    assert.equal(fs.existsSync(path.join(target, batch.receiptPath)), false);
     store.close();
   } finally {
     store.close();

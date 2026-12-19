@@ -100,6 +100,8 @@ function openArtifact(art: WorkbenchArtifact): void {
       </div>
     </header>
 
+    <slot name="knowledge-cycle" />
+
     <!-- 待回答的问题卡 -->
     <section v-if="openPrompts.length" class="card act-section">
       <div class="head">

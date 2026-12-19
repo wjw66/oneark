@@ -6,11 +6,15 @@
 }
 
 .inbox-search-wrap {
-  min-width: 220px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .inbox-search-input {
-  width: 100%;
+  flex: 1 1 180px;
+  min-width: 0;
   padding: 7px 12px;
   border-radius: 999px;
   border: 1px solid var(--line);

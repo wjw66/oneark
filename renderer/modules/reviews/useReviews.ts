@@ -26,9 +26,11 @@ export function useReviews({
   const allReviews = ref<WorkbenchReview[]>([]);
   const activitySnapshot = ref<DreamActivitySnapshot | null>(null);
   const captureDigests = ref<CaptureDigestRecord[]>([]);
+  const captureDigestsLoading = ref(false);
   const reviewsLoading = ref(false);
   const activityLoading = ref(false);
   const reviewBusy = ref(false);
+  let digestLoad = 0;
 
   const pendingOrConflictCount = computed(
     () => allReviews.value.filter((r) => r.status === 'pending' || r.status === 'conflict').length,
@@ -68,9 +70,15 @@ export function useReviews({
 
   async function loadCaptureDigests(): Promise<void> {
     if (!window.oneark?.dream) return;
-    const res = await window.oneark.dream.listCaptureDigests();
-    if (res.isSuccess && res.data) {
-      captureDigests.value = res.data;
+    const load = ++digestLoad;
+    captureDigestsLoading.value = true;
+    try {
+      const res = await window.oneark.dream.listCaptureDigests();
+      if (load === digestLoad && res.isSuccess && res.data) {
+        captureDigests.value = res.data;
+      }
+    } finally {
+      if (load === digestLoad) captureDigestsLoading.value = false;
     }
   }
 
@@ -95,8 +103,8 @@ export function useReviews({
       if (d.scannedFiles === 0) {
         showNotice(
           locale.value === 'en-US'
-            ? 'No pending proposal files in .ark/proposals/'
-            : '提案目录 .ark/proposals/ 暂无新的提案文件',
+            ? 'Vault refreshed. No new change proposals.'
+            : '已刷新知识库。暂无新的变更提案。',
         );
       } else if (d.failedFiles > 0) {
         showNotice(
@@ -267,6 +275,8 @@ export function useReviews({
   }
 
   function resetDreamState(): void {
+    digestLoad++;
+    captureDigestsLoading.value = false;
     allReviews.value = [];
     activitySnapshot.value = null;
     captureDigests.value = [];
@@ -282,6 +292,7 @@ export function useReviews({
     allReviews,
     activitySnapshot,
     captureDigests,
+    captureDigestsLoading,
     reviewsLoading,
     activityLoading,
     reviewBusy,

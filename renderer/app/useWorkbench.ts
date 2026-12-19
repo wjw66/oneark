@@ -88,6 +88,7 @@ export function useWorkbench() {
   }
 
   let sidebarWasHiddenBeforeFiles: boolean | null = null;
+  const inboxInitialTab = ref<'pending' | 'digested'>('pending');
 
   function switchPrimaryView(view: PrimaryView, focusId?: string): void {
     const prevView = activePrimaryView.value;
@@ -110,6 +111,8 @@ export function useWorkbench() {
       selectedTaskId.value = focusId;
     } else if (view === 'files') {
       filesInitialFolder.value = focusId ?? '';
+    } else if (view === 'inbox') {
+      inboxInitialTab.value = focusId === 'digested' ? 'digested' : 'pending';
     } else if (view === 'memory') {
       void loadPersonalMemory();
     } else if (view === 'favorites') {
@@ -369,6 +372,7 @@ export function useWorkbench() {
     allReviews,
     activitySnapshot,
     captureDigests,
+    captureDigestsLoading,
     reviewsLoading,
     activityLoading,
     reviewBusy,
@@ -655,6 +659,44 @@ export function useWorkbench() {
       ?? docs.value.find(candidate => matchesFavoriteDoc(item, candidate));
     if (doc) void openDoc(doc);
     else showNotice(locale.value === 'en-US' ? 'File is unavailable in this workspace.' : '当前知识库找不到这份文件', { tone: 'error' });
+  }
+
+  const queueingFavorite = ref(false);
+  async function queueFavoriteCapture(item: Favorite, purpose: string): Promise<void> {
+    const bridge = window.oneark?.workbench;
+    const workspaceId = workspace.value?.workspaceId;
+    if (!bridge || !workspaceId || queueingFavorite.value || isReadOnlyVault.value) return;
+    const en = locale.value === 'en-US';
+    queueingFavorite.value = true;
+    try {
+      const doc = item.kind === 'document' ? docs.value.find(candidate => candidate.assetId === item.assetId)
+        ?? docs.value.find(candidate => matchesFavoriteDoc(item, candidate)) : undefined;
+      if (item.kind === 'document' && !doc) throw Error(en ? 'The source document is unavailable.' : '收藏的原文已找不到。');
+      const text = [
+        doc ? '# ' + item.title : '',
+        doc ? (en ? 'Source file: ' : '来源文件：') + doc.relPath : '',
+        purpose ? (en ? 'Folder purpose: ' : '分类用途：') + purpose : '',
+        item.note ? (en ? 'Use this source to: ' : '资料用途：') + item.note : '',
+      ].filter(Boolean).join('\n\n');
+      const input = item.kind === 'url'
+        ? { kind: 'link' as const, url: item.url, title: item.title, text }
+        : { kind: 'text' as const, title: item.title, text };
+      const seed = new TextEncoder().encode(JSON.stringify([item.id, input]));
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', seed));
+      if (workspaceId !== workspace.value?.workspaceId) return;
+      const requestId = 'favorite_' + [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
+      const result = await bridge.createQuickCapture({ ...input, requestId });
+      if (workspaceId !== workspace.value?.workspaceId) return;
+      if (!result.isSuccess || !result.data) throw Error(result.errorMsg || (en ? 'Could not queue source.' : '加入待归纳失败。'));
+      await loadAll();
+      showNotice(result.data.deduplicated
+        ? (en ? 'This source has already been submitted.' : '这份资料已提交过归纳。')
+        : (en ? 'Added to Quick Notes for review.' : '已加入随手记的待归纳队列。'));
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : (en ? 'Could not queue source.' : '加入待归纳失败。'), { tone: 'error' });
+    } finally {
+      queueingFavorite.value = false;
+    }
   }
 
   function isLate(todo: WorkbenchTodo): boolean {
@@ -1496,6 +1538,7 @@ export function useWorkbench() {
     docs,
     todos,
     projectSuggestions,
+    goalOverview,
     tr,
     readerLightboxSrc,
     readerLightboxAlt,
@@ -1533,6 +1576,9 @@ export function useWorkbench() {
     handleAttachTodoAsSubtask,
     handleToggleTodo,
     inboxDocs,
+    inboxInitialTab,
+    queueingFavorite,
+    queueFavoriteCapture,
     personalMemory,
     memoryLoading,
     loadPersonalMemory,
@@ -1540,6 +1586,7 @@ export function useWorkbench() {
     allReviews,
     activitySnapshot,
     captureDigests,
+    captureDigestsLoading,
     memoryReviews,
     reviewsLoading,
     activityLoading,

@@ -1,6 +1,6 @@
 import { computed, ref, watch, type Ref } from 'vue';
 import { favoriteUrl, type Favorite, type FavoriteSnapshot } from '../../../contracts/favorites';
-import type { LocaleCode, WorkbenchDoc, WorkspaceHealth } from '../../../contracts';
+import type { ApiResponse, LocaleCode, WorkbenchDoc, WorkspaceHealth } from '../../../contracts';
 
 export function matchesFavoriteDoc(item: Favorite, doc: WorkbenchDoc): boolean {
   return item.kind === 'document' && (item.assetId === doc.assetId || item.relPath === doc.relPath);
@@ -43,16 +43,15 @@ export function useFavorites(
     void refresh();
   }, { immediate: true });
 
-  async function save(change: (draft: FavoriteSnapshot) => void): Promise<boolean> {
+  async function modify(action: (snapshot: FavoriteSnapshot, bridge: NonNullable<Window['oneark']>['favorites']) =>
+    Promise<ApiResponse<FavoriteSnapshot>>): Promise<boolean> {
     const bridge = window.oneark?.favorites;
     if (!bridge || !canWrite.value || !state.value) return false;
     const generation = ++request;
     const draft: FavoriteSnapshot = JSON.parse(JSON.stringify(state.value));
     saving.value = true;
     try {
-      change(draft);
-      // Form edits can insert Vue proxies after the draft was copied.
-      const result = await bridge.save(JSON.parse(JSON.stringify(draft)) as FavoriteSnapshot);
+      const result = await action(draft, bridge);
       if (generation !== request) return false;
       if (!result.isSuccess || !result.data) throw new Error(result.errorMsg);
       state.value = result.data;
@@ -66,6 +65,19 @@ export function useFavorites(
     } finally {
       if (generation === request) saving.value = false;
     }
+  }
+
+  function save(change: (draft: FavoriteSnapshot) => void): Promise<boolean> {
+    return modify((draft, bridge) => {
+      change(draft);
+      // Form edits can insert Vue proxies after the draft was copied.
+      const { items, folders, revision } = draft;
+      return bridge.save(JSON.parse(JSON.stringify({ items, folders, revision })) as FavoriteSnapshot);
+    });
+  }
+
+  function checkLink(id: string): Promise<boolean> {
+    return modify((draft, bridge) => bridge.checkLink(id, draft.revision));
   }
 
   async function saveLink(raw: string, title: string, folderId: string | null): Promise<boolean> {
@@ -88,7 +100,8 @@ export function useFavorites(
     const existing = state.value?.items.find(item => matchesFavoriteDoc(item, doc));
     if (await save(draft => {
       if (existing) {
-        draft.items = draft.items.filter(item => item.id !== existing.id);
+        if (existing.archivedAt) delete draft.items.find(item => item.id === existing.id)?.archivedAt;
+        else draft.items = draft.items.filter(item => item.id !== existing.id);
         return;
       }
       draft.items.unshift({
@@ -96,10 +109,10 @@ export function useFavorites(
         title: doc.title.slice(0, 240), folderId: null, tags: [], note: '', createdAt: new Date().toISOString(),
       });
     })) {
-      notify(existing ? (en() ? 'Removed from favorites.' : '已取消收藏')
+      notify(existing?.archivedAt ? (en() ? 'Restored to favorites.' : '已恢复收藏') : existing ? (en() ? 'Removed from favorites.' : '已取消收藏')
         : (en() ? 'Saved to Uncategorized.' : '已收藏到「未分类」'));
     }
   }
 
-  return { state, canWrite, saving, error, refresh, save, saveLink, toggleDocument };
+  return { state, canWrite, saving, error, refresh, save, saveLink, toggleDocument, checkLink };
 }

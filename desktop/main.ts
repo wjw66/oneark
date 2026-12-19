@@ -64,6 +64,11 @@ const reminderScheduler = new ReminderScheduler({
       mainWindow.webContents.send('ui:focus-todo', taskId);
     }
   },
+  onFocusReading: (workspaceId) => {
+    if (!store.isOpen() || store.getDataDb().getWorkspaceId() !== workspaceId) return;
+    showAndFocusWindow(false);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ui:focus-reading', workspaceId);
+  },
   onReminderFired: (payload: ReminderFiredPayload) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('reminder:fired', payload);

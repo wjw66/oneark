@@ -281,13 +281,16 @@ export class AssetRepository {
   getDocPreviewMeta(assetId: string): {
     assetId: string;
     relPath: string;
+    title: string;
+    semanticRole: SemanticRoleCode;
+    fingerprint: string;
     fileTypeCode: FileTypeCode;
     isInbox: boolean;
   } | null {
     this.owner.ensureOpen();
     const row = this.db
       .prepare(
-        `SELECT asset_id, rel_path, file_type_code, is_inbox
+        `SELECT asset_id, rel_path, title, semantic_role, fingerprint, file_type_code, is_inbox
          FROM assets
          WHERE asset_id = ? AND is_missing = 0`,
       )
@@ -295,6 +298,9 @@ export class AssetRepository {
       | {
           asset_id: string;
           rel_path: string;
+          title: string;
+          semantic_role: SemanticRoleCode;
+          fingerprint: string;
           file_type_code: FileTypeCode;
           is_inbox: number;
         }
@@ -303,6 +309,9 @@ export class AssetRepository {
     return {
       assetId: row.asset_id,
       relPath: row.rel_path,
+      title: row.title,
+      semanticRole: row.semantic_role,
+      fingerprint: row.fingerprint,
       fileTypeCode: row.file_type_code,
       isInbox: row.is_inbox === 1,
     };

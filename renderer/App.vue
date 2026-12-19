@@ -1,9 +1,17 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import FavoritesWorkspace from './modules/favorites/FavoritesWorkspace.vue';
 import ActivityWorkspace from './components/ActivityWorkspace.vue';
 import FilesWorkspace from './components/FilesWorkspace.vue';
 import ImageLightbox from './components/ImageLightbox.vue';
 import InboxWorkspace from './components/InboxWorkspace.vue';
+import KnowledgeCycle from './components/KnowledgeCycle.vue';
+import ProjectWeeklyReview from './modules/goals/ProjectWeeklyReview.vue';
+import ReadingReviewPanel from './modules/reader/ReadingReviewPanel.vue';
+import { matchesFavoriteDoc } from './modules/favorites/useFavorites';
+import type { Favorite } from '../contracts/favorites';
+import type { ReadingReviewLink } from '../contracts/project-verification';
+import type { ReadingReviewTarget } from '../contracts/reading-review';
 import MemoryWorkspace from './components/MemoryWorkspace.vue';
 import ReviewsWorkspace from './components/ReviewsWorkspace.vue';
 import TasksWorkspace from './components/TasksWorkspace.vue';
@@ -19,21 +27,81 @@ const {
     loading, busy, rescanning, menuOpen, activePrimaryView, filesInitialFolder, sidebarHidden,
     toggleSidebarVisibility, switchPrimaryView, notificationStatus, activeReminders, currentPage,
     selectedTaskId, notice, locale, isMac, workspace, workspaceError, isReadOnlyVault, isDemo,
-    sampleDay, effectiveDisplayName, containers, docs, todos, projectSuggestions, tr, readerLightboxSrc,
+    sampleDay, effectiveDisplayName, containers, docs, todos, projectSuggestions, goalOverview, tr, readerLightboxSrc,
     readerLightboxAlt, readerLightboxSvg, closeReaderLightbox, showNotice,
     loadAll, openDoc, openDocById, openDocExternally, revealDocInFinder, setDocReadState,
     handleRescan, handleTestNotification, handleOpenNotificationSettings, openModal, openExternalUrl,
     handleChooseRealVault, handleSwitchToDemo, deletedTodos, handleCreateTodoDirect, handleUpdateTodo,
     handleDeferTodo, handleDeleteTodo, handleRestoreTodo, requestPurgeTodo, requestEmptyTrash,
     handleCreateParentTodo, handlePromoteSubtask, handleAddSubtask, handleToggleSubtask, handleDeleteSubtask,
-    handleAttachTodoAsSubtask, handleToggleTodo, inboxDocs, personalMemory, memoryLoading,
-    loadPersonalMemory, handleSaveMemoryBlock, allReviews, activitySnapshot, captureDigests, memoryReviews,
-    reviewsLoading, activityLoading, reviewBusy, selectedReviewId, inboxPendingCount, artifacts,
+    handleAttachTodoAsSubtask, handleToggleTodo, inboxDocs, inboxInitialTab, personalMemory, memoryLoading,
+    loadPersonalMemory, handleSaveMemoryBlock, allReviews, activitySnapshot, captureDigests, captureDigestsLoading, memoryReviews,
+    reviewsLoading, activityLoading, reviewBusy, selectedReviewId, inboxPendingCount, pendingOrConflictCount, artifacts,
     openDocByRelPath, openReaderImageLightbox, handleScanHandoffInbox, handleImportHandoff,
     handleDecideReviewProposal, handleRollbackReviewProposal, handleAnswerPromptCard,
     handleUpdateCaptureDigestStatus, handleConvertCaptureToTodo, todayView, searchOverlay, focusView,
-    workbenchDialogs, navigationRail, favorites, openFavorite, openFavoriteLink,
+    workbenchDialogs, navigationRail, favorites, openFavorite, openFavoriteLink, queueingFavorite, queueFavoriteCapture,
 } = useWorkbench();
+const reviewProjectKey = ref('');
+const reviewDate = ref('');
+const readingRequest = ref<{ id: string; attemptId?: string } | null>(null);
+const verificationRequest = ref<{ projectPath: string; sourceId: string; claim: string; link: ReadingReviewLink }>();
+let queueingReading = false;
+let stopReadingFocus: (() => void) | undefined;
+onMounted(() => {
+  stopReadingFocus = window.oneark?.events.onFocusReading(id => {
+    if (workspace.value?.workspaceId === id) {
+      switchPrimaryView('runs');
+      void loadAll();
+    }
+  });
+});
+onBeforeUnmount(() => stopReadingFocus?.());
+watch(() => workspace.value?.workspaceId, () => {
+  reviewProjectKey.value = '';
+  reviewDate.value = '';
+  readingRequest.value = null;
+  verificationRequest.value = undefined;
+}, { flush: 'sync' });
+
+async function queueReading(target: ReadingReviewTarget) {
+  const workspaceId = workspace.value?.workspaceId;
+  if (!workspaceId || isReadOnlyVault.value || queueingReading) return;
+  queueingReading = true;
+  try {
+    const result = await window.oneark?.workbench.updateReadingReview({ action: 'enqueue', target });
+    if (workspace.value?.workspaceId !== workspaceId) return;
+    if (!result?.isSuccess || !result.data) throw Error(result?.errorMsg ||
+      (locale.value === 'en-US' ? 'Could not add this source to reading review.' : '加入重点回顾失败。'));
+    switchPrimaryView('runs');
+    readingRequest.value = { id: result.data };
+    showNotice(locale.value === 'en-US' ? 'Source is in reading review.' : '已加入重点资料回顾。');
+  } catch (issue) {
+    if (workspace.value?.workspaceId === workspaceId) showNotice(issue instanceof Error ? issue.message : String(issue), { tone: 'error' });
+  } finally {
+    queueingReading = false;
+  }
+}
+
+function queueFavoriteReading(item: Favorite) {
+  if (item.kind === 'url') {
+    void queueReading({ kind: 'url', url: item.url, title: item.title });
+    return;
+  }
+  const doc = docs.value.find(row => row.assetId === item.assetId)
+    ?? docs.value.find(row => matchesFavoriteDoc(item, row));
+  if (doc) void queueReading({ kind: 'document', assetId: doc.assetId });
+  else showNotice(locale.value === 'en-US' ? 'Source file is unavailable.' : '找不到收藏的原文。', { tone: 'error' });
+}
+
+function verifyReading(projectPath: string, sourceId: string, claim: string, link: ReadingReviewLink) {
+  reviewProjectKey.value = projectPath;
+  verificationRequest.value = { projectPath, sourceId, claim, link };
+}
+
+function openReadingReview(link: ReadingReviewLink) {
+  readingRequest.value = { id: link.reviewId, attemptId: link.attemptId };
+}
 </script>
 
 <template>
@@ -125,7 +193,8 @@ const {
       </template>
 
       <FavoritesWorkspace v-else-if="activePrimaryView === 'favorites'" :model="favorites" :locale="locale"
-        :workspace-id="workspace?.workspaceId" @add-link="openFavoriteLink" @open="openFavorite">
+        :workspace-id="workspace?.workspaceId" :queue-busy="queueingFavorite" :docs="docs"
+        @add-link="openFavoriteLink" @open="openFavorite" @queue-capture="queueFavoriteCapture" @queue-reading="queueFavoriteReading">
         <template #leading>
           <button id="hamb" class="tiny" aria-label="Navigation" @click="menuOpen = !menuOpen">
             <i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path :d="ICON_PATHS.menu" /></svg></i>
@@ -172,6 +241,7 @@ const {
       <template v-else-if="activePrimaryView === 'inbox'">
         <InboxWorkspace
           :inbox-docs="inboxDocs"
+          :initial-tab="inboxInitialTab"
           :digests="captureDigests"
           :reviews="allReviews"
           :locale="locale"
@@ -186,6 +256,7 @@ const {
           @convert-todo="handleConvertCaptureToTodo"
           @update-digest="handleUpdateCaptureDigestStatus"
           @captured="loadAll"
+          @open-cycle="switchPrimaryView('runs')"
           @notify="(text, tone) => showNotice(text, { tone })"
         >
           <template #leading>
@@ -287,6 +358,58 @@ const {
           @open-reviews="switchPrimaryView('reviews')"
           @answer-prompt="handleAnswerPromptCard"
         >
+          <template #knowledge-cycle>
+            <KnowledgeCycle
+              v-if="workspace?.mode === 'real'"
+              :key="workspace.workspaceId + ':digests'"
+              :vault-path="workspace.vaultPath"
+              :docs="inboxDocs"
+              :digests="captureDigests"
+              :proposal-count="pendingOrConflictCount"
+              :busy="reviewBusy || captureDigestsLoading"
+              :read-only="isReadOnlyVault"
+              :locale="locale"
+              @open-inbox="tab => switchPrimaryView('inbox', tab)"
+              @open-doc="openDocById"
+              @open-reviews="switchPrimaryView('reviews')"
+              @notify="(text, tone) => showNotice(text, { tone })"
+            />
+            <ReadingReviewPanel
+              v-if="workspace?.mode === 'real'"
+              :key="workspace.workspaceId + ':reading'"
+              :vault-path="workspace.vaultPath"
+              :today="sampleDay"
+              :docs="docs"
+              :locale="locale"
+              :read-only="isReadOnlyVault"
+              :request="readingRequest"
+              @open-doc="openDocById"
+              @open-url="openExternalUrl"
+              @verify="verifyReading"
+              @request-used="readingRequest = null"
+              @notify="(text, tone) => showNotice(text, { tone })"
+            />
+            <ProjectWeeklyReview
+              v-if="workspace?.mode === 'real'"
+              :key="workspace.workspaceId"
+              v-model:project-key="reviewProjectKey"
+              v-model:date="reviewDate"
+              :vault-path="workspace.vaultPath"
+              :today="sampleDay"
+              :docs="docs"
+              :todos="todos"
+              :goals="goalOverview"
+              :locale="locale"
+              :read-only="isReadOnlyVault"
+              :verification-request="verificationRequest"
+              @open-doc="openDocById"
+              @open-task="(id) => switchPrimaryView('tasks', id)"
+              @queue-reading="assetId => queueReading({ kind: 'document', assetId })"
+              @open-reading-review="openReadingReview"
+              @verification-request-used="verificationRequest = undefined"
+              @notify="(text, tone) => showNotice(text, { tone })"
+            />
+          </template>
           <template #leading>
             <button id="hamb" class="tiny" aria-label="Navigation" @click="menuOpen = !menuOpen">
               <i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path :d="ICON_PATHS.menu" /></svg></i>

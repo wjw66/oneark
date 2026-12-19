@@ -9,6 +9,7 @@ import type {
 } from '../../contracts';
 import { formatDocTime } from '../i18n';
 import { ICON_PATHS } from '../icons';
+import { captureQueue } from '../modules/capture/captureQueue';
 
 type InboxTab = 'pending' | 'digested' | 'all';
 type ComposerMode = 'text' | 'link' | 'file' | 'image';
@@ -21,6 +22,7 @@ const props = defineProps<{
   isDemo: boolean;
   readOnly: boolean;
   busy: boolean;
+  initialTab?: InboxTab;
 }>();
 
 const emit = defineEmits<{
@@ -32,11 +34,12 @@ const emit = defineEmits<{
   'convert-todo': [doc: WorkbenchDoc];
   'update-digest': [digestId: string, status: 'pending_review' | 'digested' | 'dismissed'];
   'captured': [];
+  'open-cycle': [];
   notify: [text: string, tone?: 'info' | 'error'];
 }>();
 
 const en = computed(() => props.locale === 'en-US');
-const activeTab = ref<InboxTab>('pending');
+const activeTab = ref<InboxTab>(props.initialTab ?? 'pending');
 const searchText = ref('');
 
 // Top zero-friction inline composer state (preserves draft on failure + requestId idempotency)
@@ -218,17 +221,7 @@ const digestsByCaptureId = computed(() => {
   return map;
 });
 
-const digestedCaptureIds = computed(() => {
-  const set = new Set<string>();
-  for (const d of props.digests) {
-    if (d.status !== 'dismissed') set.add(d.captureAssetId);
-  }
-  return set;
-});
-
-const pendingDocs = computed(() =>
-  props.inboxDocs.filter((doc) => !digestedCaptureIds.value.has(doc.assetId)),
-);
+const pendingDocs = computed(() => captureQueue(props.inboxDocs, props.digests).pending);
 
 const activeDigests = computed(() => props.digests.filter((d) => d.status !== 'dismissed'));
 
@@ -288,6 +281,9 @@ function previewSnippet(doc: WorkbenchDoc): string {
       </div>
 
       <div class="inbox-search-wrap">
+        <button v-if="!isDemo" type="button" class="btn" @click="emit('open-cycle')">
+          {{ en ? 'Knowledge review' : '开始归纳' }}
+        </button>
         <input
           v-model="searchText"
           type="search"

@@ -18,3 +18,9 @@ _archive/
 .tools/spec-kit-*/
 # 按需生成的本机能力发现副本
 /.agents/skills/oneark-dev/
+
+.oneark-state/
+.oneark-favorites.json
+*.db
+*.db-wal
+*.db-shm

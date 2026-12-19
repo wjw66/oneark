@@ -1,4 +1,5 @@
 import type { WorkspaceStore } from '../storage/workspace-store';
+import { claimReadingReminders, readingRemindersEnabled } from '../../core/modules/reader/reading-review';
 import type {
   LocaleCode,
   NotificationPermissionHint,
@@ -78,6 +79,7 @@ export interface ReminderSchedulerOptions {
   dispatcher?: NotificationDispatcher;
   getLocale?: () => LocaleCode;
   onFocusTodo?: (taskId: string) => void;
+  onFocusReading?: (workspaceId: string) => void;
   onReminderFired?: (payload: ReminderFiredPayload) => void;
 }
 
@@ -87,10 +89,12 @@ export class ReminderScheduler {
   private readonly dispatcher: NotificationDispatcher;
   private readonly getLocale: () => LocaleCode;
   private readonly onFocusTodo?: (taskId: string) => void;
+  private readonly onFocusReading?: (workspaceId: string) => void;
   private readonly onReminderFired?: (payload: ReminderFiredPayload) => void;
   private timer: ReturnType<typeof setInterval> | null = null;
   private permissionHint: NotificationPermissionHint = 'unknown';
   private lastError = '';
+  private lastReadingCheck = '';
 
   constructor(options: ReminderSchedulerOptions) {
     this.store = options.store;
@@ -98,6 +102,7 @@ export class ReminderScheduler {
     this.dispatcher = options.dispatcher ?? createElectronNotificationDispatcher();
     this.getLocale = options.getLocale ?? (() => 'zh-CN');
     this.onFocusTodo = options.onFocusTodo;
+    this.onFocusReading = options.onFocusReading;
     this.onReminderFired = options.onReminderFired;
 
     if (!this.dispatcher.isSupported()) {
@@ -140,7 +145,6 @@ export class ReminderScheduler {
   tickNow(nowIso = new Date().toISOString()): ReminderFiredPayload[] {
     if (!this.store.isOpen()) return [];
     const dueTodos = this.store.claimDueReminders(nowIso);
-    if (!dueTodos.length) return [];
 
     const locale = this.getLocale();
     const fired: ReminderFiredPayload[] = [];
@@ -195,7 +199,33 @@ export class ReminderScheduler {
       this.onReminderFired?.(payload);
     }
 
+    this.notifyReading(new Date(nowIso), locale);
     return fired;
+  }
+
+  private notifyReading(now: Date, locale: LocaleCode): void {
+    if (!this.onFocusReading || !this.dispatcher.isSupported()) return;
+    const db = this.store.getDataDb();
+    const workspaceId = db.getWorkspaceId();
+    const check = workspaceId + ':' + Math.floor(+now / 60_000);
+    if (check === this.lastReadingCheck) return;
+    this.lastReadingCheck = check;
+    if (!readingRemindersEnabled(db)) return;
+    if (this.store.getHealth()?.readOnly) return;
+    const due = claimReadingReminders(db, now);
+    if (!due) return;
+    const en = locale === 'en-US';
+    const result = this.dispatcher.send({
+      title: en ? 'OneArk · Reading review' : 'OneArk · 重点资料回顾',
+      body: en ? `${due} due today. Open OneArk to review.` : `今天有 ${due} 份资料待回顾。`,
+      onClick: () => this.onFocusReading?.(workspaceId),
+      onFailed: reason => {
+        this.permissionHint = 'denied';
+        this.lastError = reason;
+      },
+    });
+    if (result.permissionHint) this.permissionHint = result.permissionHint;
+    if (result.reason) this.lastError = result.reason;
   }
 
   start(): void {

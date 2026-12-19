@@ -1,5 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { FavoriteSnapshot } from '../contracts/favorites';
+import type { ProjectVerificationCommand, ProjectVerificationView } from '../contracts/project-verification';
+import type { ReadingReviewCommand, ReadingReviewView } from '../contracts/reading-review';
+import type { DigestScheduleStatus } from '../contracts/digest-schedule';
 import type {
   ApiResponse,
   AppConfig,
@@ -68,6 +71,8 @@ const onearkBridge = {
   favorites: {
     list: (): Promise<ApiResponse<FavoriteSnapshot>> => command('favorites:list'),
     save: (input: FavoriteSnapshot): Promise<ApiResponse<FavoriteSnapshot>> => command('favorites:save', input),
+    checkLink: (id: string, revision: string): Promise<ApiResponse<FavoriteSnapshot>> =>
+      command('favorites:check-link', { id, revision }),
   },
   app: {
     getState: (): Promise<ApiResponse<AppStatePayload>> => ipcRenderer.invoke('app:get-state'),
@@ -129,6 +134,18 @@ const onearkBridge = {
     getSnapshot: (): Promise<ApiResponse<WorkbenchSnapshot>> => ipcRenderer.invoke('workbench:get-snapshot'),
     listGoals: (): Promise<ApiResponse<GoalRecord[]>> => command('workbench:list-goals'),
     goalOverview: (): Promise<ApiResponse<GoalOverview>> => command('workbench:goal-overview'),
+    listReadingReviews: (): Promise<ApiResponse<ReadingReviewView[]>> => command('workbench:list-reading-reviews'),
+    readingReminders: (): Promise<ApiResponse<boolean>> => command('workbench:reading-reminders'),
+    setReadingReminders: (enabled: boolean): Promise<ApiResponse<boolean>> =>
+      command('workbench:set-reading-reminders', { enabled }),
+    updateReadingReview: (input: ReadingReviewCommand, requestId?: string): Promise<ApiResponse<string>> =>
+      command('workbench:update-reading-review', input, requestId),
+    readingReviewSnapshot: (id: string, attemptId: string): Promise<ApiResponse<string>> =>
+      command('workbench:reading-review-snapshot', { id, attemptId }),
+    listProjectVerifications: (projectPath: string): Promise<ApiResponse<ProjectVerificationView[]>> =>
+      command('workbench:list-project-verifications', { projectPath }),
+    updateProjectVerification: (input: ProjectVerificationCommand, requestId?: string): Promise<ApiResponse<string>> =>
+      command('workbench:update-project-verification', input, requestId),
     goalHistory: (goalId: string): Promise<ApiResponse<GoalChange[]>> =>
       command('workbench:goal-history', { goalId }),
     createGoal: (input: GoalCreateInput, requestId?: string): Promise<ApiResponse<GoalRecord>> =>
@@ -212,6 +229,9 @@ const onearkBridge = {
     resetDemo: (): Promise<ApiResponse<WorkbenchSnapshot>> => command('workbench:reset-demo'),
   },
   dream: {
+    digestSchedule: (): Promise<ApiResponse<DigestScheduleStatus>> => command('dream:digest-schedule'),
+    setDigestSchedule: (enabled: boolean): Promise<ApiResponse<DigestScheduleStatus>> =>
+      command('dream:set-digest-schedule', { enabled }),
     getActivity: (): Promise<ApiResponse<DreamActivitySnapshot>> => ipcRenderer.invoke('dream:get-activity'),
     listReviews: (status?: ReviewStatus | 'all'): Promise<ApiResponse<WorkbenchReview[]>> =>
       ipcRenderer.invoke('dream:list-reviews', { status }),
@@ -267,6 +287,11 @@ const onearkBridge = {
     },
   },
   events: {
+    onFocusReading: (handler: (workspaceId: string) => void): (() => void) => {
+      const listener = (_evt: Electron.IpcRendererEvent, id: string) => handler(id);
+      ipcRenderer.on('ui:focus-reading', listener);
+      return () => ipcRenderer.removeListener('ui:focus-reading', listener);
+    },
     onFocusSearch: (handler: () => void): (() => void) => {
       const listener = () => handler();
       ipcRenderer.on('ui:focus-search', listener);
