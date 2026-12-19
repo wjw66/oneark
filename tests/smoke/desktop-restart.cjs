@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawnSync, execFileSync } = require('node:child_process');
 
 if (!process.versions.electron) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-restart-'));
@@ -10,14 +10,30 @@ if (!process.versions.electron) {
   fs.mkdirSync(vault);
   fs.writeFileSync(path.join(vault, '样例指南.md'), '# 样例指南\n\n原文恢复检查。');
   try {
-    for (const phase of ['save', 'reopen']) {
-      const result = spawnSync(require('electron'), [__filename, '--vault', vault], {
-        env: { ...process.env, ONEARK_HOME: path.join(root, 'home'), ONEARK_TEST_PHASE: phase },
+    const launch = (phase, target, home) => {
+      const result = spawnSync(require('electron'), [__filename, '--vault', target], {
+        env: { ...process.env, ONEARK_HOME: path.join(root, home), ONEARK_TEST_PHASE: phase,
+          ONEARK_TEST_VAULT: fs.realpathSync(target) },
         stdio: 'inherit', timeout: 60_000, windowsHide: true,
       });
       if (result.error) throw result.error;
       assert.equal(result.status, 0, `Electron ${phase} exited: ${result.signal ?? result.status}`);
-    }
+    };
+    launch('save', vault, 'home');
+    launch('reopen', vault, 'home');
+    const cli = path.resolve(__dirname, '../../dist/cli/index.js');
+    const run = (...args) => JSON.parse(execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8' }));
+    const backup = path.join(root, '完整备份');
+    const restored = path.join(root, '恢复 库');
+    const before = run(vault, 'backup-workspace', backup);
+    const after = run(backup, 'restore-workspace', restored);
+    assert.ok(before.workspaceId);
+    assert.equal(before.workspaceId, after.workspaceId);
+    // A stale reference to the original folder must not pass the reader check.
+    fs.renameSync(vault, path.join(root, '原库已移开'));
+    launch('restore', restored, 'fresh-home');
+    launch('restore-reopen', restored, 'fresh-home');
+    assert.equal(run(restored, 'status').workspaceId, before.workspaceId);
   } finally {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
@@ -69,7 +85,7 @@ if (!process.versions.electron) {
     await wait("document.querySelector('#nav') && window.oneark");
     const opened = await run('window.oneark.app.getState()');
     assert.equal(opened.data.workspace.mode, 'real');
-    assert.ok(opened.data.workspace.vaultPath.endsWith('中文工作区'));
+    assert.equal(fs.realpathSync(opened.data.workspace.vaultPath), process.env.ONEARK_TEST_VAULT);
 
     if (process.env.ONEARK_TEST_PHASE === 'save') {
       await click('#filelist .file');
