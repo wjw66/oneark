@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   windows:
+    needs: macos
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -30,8 +31,14 @@ jobs:
           node scripts/package-windows.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $out = Join-Path $env:RUNNER_TEMP 'portable-check'
-          Expand-Archive -LiteralPath dist/OneArk-win32-x64.zip -DestinationPath $out
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path dist/OneArk-win32-x64.zip).Path, $out)
           node tests/smoke/portable-cli.cjs (Join-Path $out 'OneArk-win32-x64')
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-handoff
+          path: ${{ runner.temp }}/incoming
+      - name: Import macOS test workspace on Windows
+        run: node tests/smoke/cross-platform.cjs import "${{ runner.temp }}/incoming/demo.bundle"
   macos:
     runs-on: macos-latest
     timeout-minutes: 15
@@ -47,3 +54,11 @@ jobs:
       - run: node tests/smoke/desktop-restart.cjs
       - run: pnpm run test:window
         timeout-minutes: 2
+      - name: Export synthetic workspace from macOS
+        run: node tests/smoke/cross-platform.cjs export "$RUNNER_TEMP/demo.bundle"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-handoff
+          path: ${{ runner.temp }}/demo.bundle
+          if-no-files-found: error
+          retention-days: 1

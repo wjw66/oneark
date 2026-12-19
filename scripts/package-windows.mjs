@@ -33,7 +33,7 @@ function download(name, destination) {
 }
 
 function powershell(script, env) {
-  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; ${script}`],
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; ${script}`],
     { env: { ...process.env, ...env }, stdio: 'inherit' });
 }
 
@@ -57,7 +57,7 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.rmSync(archive, { force: true });
 fs.mkdirSync(out);
 if (win) {
-  powershell('Expand-Archive -LiteralPath $env:ONEARK_RUNTIME_ZIP -DestinationPath $env:ONEARK_PACKAGE_DIR',
+  powershell('[IO.Compression.ZipFile]::ExtractToDirectory($env:ONEARK_RUNTIME_ZIP, $env:ONEARK_PACKAGE_DIR)',
     { ONEARK_RUNTIME_ZIP: runtime, ONEARK_PACKAGE_DIR: out });
 } else {
   execFileSync('unzip', ['-q', runtime, '-d', out], { stdio: 'inherit' });
@@ -76,7 +76,7 @@ for (const folder of ['desktop', 'core', 'contracts', 'cli']) {
 fs.cpSync(path.join(dist, 'renderer'), path.join(resources, 'default-ui'), { recursive: true });
 fs.copyFileSync(path.join(root, 'LICENSE'), path.join(out, 'OneArk-LICENSE.txt'));
 if (win) {
-  powershell('Compress-Archive -LiteralPath $env:ONEARK_PACKAGE_DIR -DestinationPath $env:ONEARK_PACKAGE_ZIP',
+  powershell('[IO.Compression.ZipFile]::CreateFromDirectory($env:ONEARK_PACKAGE_DIR, $env:ONEARK_PACKAGE_ZIP, [IO.Compression.CompressionLevel]::Optimal, $true)',
     { ONEARK_PACKAGE_DIR: out, ONEARK_PACKAGE_ZIP: archive });
 } else {
   execFileSync('zip', ['-q', '-r', archive, path.basename(out)], { cwd: dist, stdio: 'inherit' });
