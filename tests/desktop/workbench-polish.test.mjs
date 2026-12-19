@@ -71,7 +71,7 @@ test('M1-07 US2 & AC12: displayName defaults empty (no hardcoded personal name),
   }
 });
 
-test('M1-07 AC13: read-only vault is detected gracefully while browsing and search stay available', () => {
+test('M1-07 AC13: read-only vault is detected gracefully while browsing and search stay available', (t) => {
   const tmpVault = makeTempDir('oneark-m107-ro-');
   const notePath = path.join(tmpVault, 'notes.md');
   fs.writeFileSync(notePath, '# 离线阅读笔记\n只读模式下仍可正常搜索和阅读。\n', 'utf-8');
@@ -80,9 +80,22 @@ test('M1-07 AC13: read-only vault is detected gracefully while browsing and sear
     store.open(tmpVault, { mode: 'real' });
     assert.equal(store.getHealth()?.readOnly, false);
 
-    // Flip vault & .ark directory to read-only (0o555)
-    fs.chmodSync(path.join(tmpVault, '.ark'), 0o555);
-    fs.chmodSync(tmpVault, 0o555);
+    // Keep the real chmod check on POSIX. On Windows and as root inject only
+    // the access denial for this vault, leaving reads and search untouched.
+    const ark = path.join(tmpVault, '.ark');
+    if (process.platform === 'win32' || process.getuid?.() === 0) {
+      const access = fs.accessSync;
+      const target = fs.realpathSync(ark);
+      t.mock.method(fs, 'accessSync', (file, mode) => {
+        if (mode === fs.constants.W_OK && fs.realpathSync(file) === target) {
+          throw Object.assign(new Error('Access denied'), { code: 'EACCES' });
+        }
+        return access(file, mode);
+      });
+    } else {
+      fs.chmodSync(ark, 0o555);
+      fs.chmodSync(tmpVault, 0o555);
+    }
 
     const health = store.getHealth();
     assert.equal(health?.readOnly, true, 'Read-only vault must be surfaced in WorkspaceHealth');
@@ -92,8 +105,11 @@ test('M1-07 AC13: read-only vault is detected gracefully while browsing and sear
     assert.ok(hits.docs.length >= 1, 'Search must keep working when vault becomes read-only');
   } finally {
     try {
-      fs.chmodSync(tmpVault, 0o755);
-      fs.chmodSync(path.join(tmpVault, '.ark'), 0o755);
+      t.mock.restoreAll();
+      if (process.platform !== 'win32') {
+        fs.chmodSync(tmpVault, 0o755);
+        fs.chmodSync(path.join(tmpVault, '.ark'), 0o755);
+      }
     } catch {}
     store.close();
     fs.rmSync(tmpVault, { recursive: true, force: true });

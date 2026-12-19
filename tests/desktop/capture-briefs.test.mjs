@@ -195,9 +195,16 @@ test('AC10 & AC12: offline quick capture (text, link, file), write-failure recov
     const hitFile = store.searchWorkbench('星图检索验证');
     assert.ok(hitFile.docs.some((d) => d.title === '架构备忘'));
 
-    // 4. Simulate write failure via read-only .ark/inbox -> fails cleanly, leaves zero partial rows
+    // Windows directory chmod does not block file creation. Use a real path collision there.
     const inboxDir = path.join(vault, '.ark', 'inbox');
-    fs.chmodSync(inboxDir, 0o555);
+    const blocked = process.platform === 'win32' || process.getuid?.() === 0;
+    const saved = inboxDir + '.saved';
+    if (blocked) {
+      fs.renameSync(inboxDir, saved);
+      fs.writeFileSync(inboxDir, 'blocked', { flag: 'wx' });
+    } else {
+      fs.chmodSync(inboxDir, 0o555);
+    }
     let threw = false;
     try {
       store.createQuickCapture({
@@ -209,9 +216,15 @@ test('AC10 & AC12: offline quick capture (text, link, file), write-failure recov
       threw = true;
       assert.equal(err.code, 'CAPTURE_WRITE_FAILED');
     } finally {
-      fs.chmodSync(inboxDir, 0o755);
+      if (blocked) {
+        assert.equal(fs.readFileSync(inboxDir, 'utf8'), 'blocked');
+        fs.unlinkSync(inboxDir);
+        fs.renameSync(saved, inboxDir);
+      } else {
+        fs.chmodSync(inboxDir, 0o755);
+      }
     }
-    assert.equal(threw, true, 'Write to read-only inbox must throw CAPTURE_WRITE_FAILED');
+    assert.equal(threw, true, 'Write to unavailable inbox must throw CAPTURE_WRITE_FAILED');
     assert.equal(
       store.getWorkbenchSnapshot().docs.filter((d) => d.body.includes('权限失败后重试保存的内容')).length,
       0,
