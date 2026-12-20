@@ -247,16 +247,32 @@ test('R3: memory snapshot and competing revisions survive re-open', (t) => {
   assert.equal(store.searchWorkbench('新版本').docs.length, 1);
 });
 
-test('R8: core and contracts have no desktop or Electron runtime imports', () => {
-  for (const root of ['core', 'contracts']) {
-    for (const rel of fs.readdirSync(root, { recursive: true }).filter((x) => x.endsWith('.ts'))) {
-      const text = fs.readFileSync(path.join(root, rel), 'utf8');
-      assert.doesNotMatch(
-        text,
-        /(?:from\s*|require\()['"](?:electron|[^'"]*\/desktop\/|[^'"]*\/renderer\/)/,
-        rel,
-      );
-    }
+test('R8: layer boundaries hold across contracts, core and renderer', () => {
+  for (const rel of fs.readdirSync('contracts', { recursive: true }).filter((x) => x.endsWith('.ts'))) {
+    const text = fs.readFileSync(path.join('contracts', rel), 'utf8');
+    assert.doesNotMatch(
+      text,
+      /(?:from\s*|require\()['"](?:electron|node:|[^'"]*\/(?:core|desktop|renderer)\/)/,
+      `contracts/${rel}`,
+    );
+  }
+  for (const rel of fs.readdirSync('core', { recursive: true }).filter((x) => x.endsWith('.ts'))) {
+    const text = fs.readFileSync(path.join('core', rel), 'utf8');
+    assert.doesNotMatch(
+      text,
+      /(?:from\s*|require\()['"](?:electron|[^'"]*\/(?:desktop|renderer)\/)/,
+      `core/${rel}`,
+    );
+  }
+  for (const rel of fs
+    .readdirSync('renderer', { recursive: true })
+    .filter((x) => (x.endsWith('.ts') || x.endsWith('.vue')) && x !== 'env.d.ts')) {
+    const text = fs.readFileSync(path.join('renderer', rel), 'utf8');
+    assert.doesNotMatch(
+      text,
+      /(?:from\s*|require\()['"](?:electron|node:|[^'"]*\/(?:core|desktop)\/)/,
+      `renderer/${rel}`,
+    );
   }
 });
 

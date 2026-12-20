@@ -7,7 +7,7 @@ import type {
   SemanticRoleCode,
   SkipReasonCode,
   WorkbenchDoc,
-} from '../desktop/types';
+} from '../contracts';
 
 type Messages = Record<string, string>;
 

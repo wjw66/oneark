@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { WorkspaceStore } from '../../dist/core/workspace/store.js';
+import { DataDb } from '../../dist/core/storage/data-db.js';
+import { claimDigestBatch, finishDigestBatch, setDigestSchedule } from '../../dist/core/modules/dream/digest-schedule.js';
+import { claimProjectDream, configureProjectDream, finishProjectDream } from '../../dist/core/modules/dream/project-schedule.js';
 import { shouldIgnoreWatchPath } from '../../dist/desktop/vault/watcher.js';
 
 function makeVault() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-file-first-'));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-file-first-')));
   fs.mkdirSync(path.join(dir, '01-personal/私密'), { recursive: true });
   fs.mkdirSync(path.join(dir, '02-areas/AI技术/笔记'), { recursive: true });
   fs.mkdirSync(path.join(dir, '02-areas/AI技术/原始资料'), { recursive: true });
@@ -146,6 +150,214 @@ test('Lightweight .ark/proposals/*.json (zero DB IDs) auto-absorbs and applies s
     const conflictRes = store.decideReviewProposal({ reviewId: staleRev.reviewId, action: 'accept' });
     assert.equal(conflictRes.review.status, 'conflict');
     assert.ok(conflictRes.conflictReason);
+  } finally {
+    store.close();
+    fs.rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('Offline Dream CLI: refreshDreamProject, finishDigestBatch, and finishProjectDream immediately register clickable artifacts and search index while Desktop is closed', () => {
+  const vault = makeVault();
+  fs.mkdirSync(path.join(vault, '03-projects/联调项目/复盘'), { recursive: true });
+  fs.writeFileSync(path.join(vault, '03-projects/联调项目/初始设计.md'), '# 初始设计\n\n采用幂等队列。\n', 'utf8');
+
+  const store = new WorkspaceStore();
+  let inboxRel = '';
+  try {
+    store.open(vault, { mode: 'real' });
+    const created = store.createQuickCapture({
+      requestId: 'offline-cap-1',
+      kind: 'text',
+      text: '离线归纳：补充超时重试回执策略',
+    });
+    inboxRel = created.docs[0].relPath;
+    store.close();
+
+    // Desktop is now CLOSED — operate purely through DataDb / Dream services like the CLI
+    const db = new DataDb(path.join(vault, '.ark', 'data.db'));
+    try {
+      setDigestSchedule(db, true);
+      configureProjectDream(db, vault, 'work-capture', '03-projects/联调项目', '03-projects/联调项目/复盘');
+      configureProjectDream(db, vault, 'weekly-review', '03-projects/联调项目', '03-projects/联调项目/复盘');
+
+      // 1. Offline inbox digest writes into project dir -> immediately registers artifact + asset + index
+      const inboxClaim = claimDigestBatch(db, vault);
+      assert.equal(inboxClaim.state, 'claimed');
+      const digestOutRel = '03-projects/联调项目/2026-12-20-超时重试归纳.md';
+      fs.writeFileSync(
+        path.join(vault, digestOutRel),
+        `---\ngeneratedBy: agent\ntitle: 超时重试归纳\ndigestedFrom:\n  - ${inboxRel}\ndiffSummary: "+ 新增超时重试规则"\n---\n\n# 超时重试归纳\n\n离线归纳正文。\n`,
+        'utf8',
+      );
+      const inboxDone = finishDigestBatch(db, vault, inboxClaim.batch.batchId, false, new Date(), [], {
+        outputs: [digestOutRel],
+      });
+      assert.equal(inboxDone.state, 'completed');
+      assert.ok(
+        db.dream.listArtifacts().find((a) => a.relPath === digestOutRel && a.targetDocId),
+        'Offline inbox digest output must immediately register as clickable artifact',
+      );
+
+      // 2. Also drop an external Agent markdown while Desktop is closed -> refreshDreamProject must register its artifact!
+      const externalAgentRel = '03-projects/联调项目/2026-12-20-外部协作沉淀.md';
+      fs.writeFileSync(
+        path.join(vault, externalAgentRel),
+        `---\ngeneratedBy: agent\ntitle: 外部协作沉淀\nsummary: 离线直写沉淀\n---\n\n# 外部协作沉淀\n\n离线外部直写正文。\n`,
+        'utf8',
+      );
+
+      // 3. Offline work-capture claim + finish -> draft immediately indexed & registered in artifacts
+      const wcClaim = claimProjectDream(db, vault, 'work-capture', '03-projects/联调项目');
+      assert.equal(wcClaim.state, 'claimed');
+      assert.ok(
+        db.dream.listArtifacts().find((a) => a.relPath === externalAgentRel && a.targetDocId),
+        'refreshDreamProject must not orphan offline generatedBy: agent files from artifacts',
+      );
+      const wcSource = wcClaim.batch.sources[0].path;
+      const wcDone = finishProjectDream(db, vault, 'work-capture', '03-projects/联调项目', wcClaim.batch.batchId, {
+        state: 'draft',
+        title: '幂等队列阶段成果候选',
+        markdown: '# 幂等队列阶段成果候选\n\n离线生成成果正文。',
+        sources: [wcSource],
+        outcomes: wcClaim.batch.sources.slice(1).map((s) => ({ path: s.path, state: 'no-value', reason: '已合并' })),
+      });
+      assert.equal(wcDone.state, 'completed');
+      assert.ok(wcDone.path);
+      assert.ok(
+        db.dream.listArtifacts().find((a) => a.relPath === wcDone.path && a.targetDocId),
+        'finishProjectDream output must immediately register in artifacts',
+      );
+
+      // 4. Subsequent weekly-review claim immediately sees ALL newly created offline files!
+      const wrClaim = claimProjectDream(db, vault, 'weekly-review', '03-projects/联调项目');
+      assert.equal(wrClaim.state, 'claimed');
+      const wrPaths = wrClaim.batch.sources.map((s) => s.path);
+      assert.ok(wrPaths.includes(digestOutRel), 'weekly-review must see offline inbox digest immediately');
+      assert.ok(wrPaths.includes(wcDone.path), 'weekly-review must see offline work-capture draft immediately');
+    } finally {
+      db.close();
+    }
+
+    // 5. Reopen Desktop WorkspaceStore -> all 3 offline artifacts remain intact, clickable, and searchable!
+    store.open(vault, { mode: 'real' });
+    const snap = store.getDreamActivitySnapshot();
+    assert.equal(snap.artifacts.length, 3);
+    assert.ok(snap.artifacts.every((a) => Boolean(a.targetDocId)));
+    assert.ok(store.searchWorkbench('离线生成成果正文').docs.length >= 1);
+  } finally {
+    store.close();
+    fs.rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('Project Dream CLI supports file-first direct Markdown writes with lightweight path receipts and unified dream-status', () => {
+  const vault = makeVault();
+  const project = '03-projects/直写回执项目';
+  const outDir = project + '/复盘';
+  fs.mkdirSync(path.join(vault, outDir), { recursive: true });
+  const srcA = project + '/压测记录.md';
+  const srcB = project + '/日常巡检.md';
+  fs.writeFileSync(path.join(vault, srcA), '# 压测记录\n\nP99 从 420ms 降至 95ms。\n', 'utf8');
+  fs.writeFileSync(path.join(vault, srcB), '# 日常巡检\n\n常规健康检查无异常。\n', 'utf8');
+
+  const runCli = (...args) =>
+    JSON.parse(
+      execFileSync(process.execPath, ['dist/cli/index.js', vault, ...args], {
+        encoding: 'utf8',
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      }),
+    );
+
+  const store = new WorkspaceStore();
+  try {
+    store.open(vault, { mode: 'real' });
+    store.close();
+
+    assert.equal(runCli('dream-status', 'inbox').enabled, false);
+    assert.equal(runCli('digest-status', '--apply').enabled, false);
+    assert.equal(runCli('dream-status', 'work-capture', project).enabled, false);
+
+    assert.equal(runCli('dream-configure', 'work-capture', project, '--apply', outDir).enabled, true);
+    assert.equal(runCli('dream-configure', 'weekly-review', project, '--apply', outDir).enabled, true);
+    assert.equal(runCli('dream-status', 'work-capture', project).directory, outDir);
+
+    // 1. work-capture via file-first direct Markdown write + tiny path-only JSON receipt
+    const wcClaim = runCli('dream-claim', 'work-capture', project);
+    assert.equal(wcClaim.state, 'claimed');
+    assert.ok(runCli('dream-status', 'work-capture', project).activeUntil);
+
+    fs.writeFileSync(
+      path.join(vault, wcClaim.batch.outputPath),
+      [
+        '---',
+        'generatedBy: agent',
+        'title: "网关延迟压测与架构取舍"',
+        'dreamTask: work-capture',
+        'sources:',
+        `  - "${srcA}"`,
+        '---',
+        '',
+        '# 网关延迟压测与架构取舍',
+        '',
+        '包含代码块与双引号无需 JSON 转义：',
+        '```ts',
+        'const latency = { p99: "95ms", status: "verified" };',
+        '```',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(vault, wcClaim.batch.receiptPath),
+      JSON.stringify({
+        state: 'draft',
+        path: wcClaim.batch.outputPath,
+        outcomes: [{ path: srcB, state: 'no-value', reason: '例行巡检无架构增量' }],
+      }),
+      'utf8',
+    );
+    const wcDone = runCli('dream-finish', 'work-capture', project, wcClaim.batch.batchId);
+    assert.equal(wcDone.state, 'completed');
+    assert.equal(wcDone.path, wcClaim.batch.outputPath);
+    assert.equal(runCli('dream-status', 'work-capture', project).lastCompletedPath, wcClaim.batch.outputPath);
+
+    // 2. weekly-review via file-first direct Markdown write + tiny path-only JSON receipt
+    const wrClaim = runCli('dream-claim', 'weekly-review', project);
+    assert.equal(wrClaim.state, 'claimed');
+    fs.writeFileSync(
+      path.join(vault, wrClaim.batch.outputPath),
+      [
+        '---',
+        'generatedBy: agent',
+        'title: "直写回执项目周复盘"',
+        'dreamTask: weekly-review',
+        'sources:',
+        `  - "${srcA}"`,
+        `  - "${wcClaim.batch.outputPath}"`,
+        '---',
+        '',
+        '# 本周关键进展',
+        '',
+        '- 实测网关 P99 降至 95ms。',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(vault, wrClaim.batch.receiptPath),
+      JSON.stringify({ state: 'draft', path: wrClaim.batch.outputPath }),
+      'utf8',
+    );
+    const wrDone = runCli('dream-finish', 'weekly-review', project, wrClaim.batch.batchId);
+    assert.equal(wrDone.state, 'completed');
+    assert.equal(wrDone.path, wrClaim.batch.outputPath);
+
+    // Reopen Desktop and confirm both file-first outputs are indexed, searchable, and registered in artifacts
+    store.open(vault, { mode: 'real' });
+    const artifacts = store.getDreamActivitySnapshot().artifacts;
+    assert.ok(artifacts.find((a) => a.relPath === wcClaim.batch.outputPath && a.sourceIds.includes(srcA)));
+    assert.ok(artifacts.find((a) => a.relPath === wrClaim.batch.outputPath && a.targetDocId));
+    assert.equal(store.searchWorkbench('95ms').docs.length >= 2, true);
   } finally {
     store.close();
     fs.rmSync(vault, { recursive: true, force: true });

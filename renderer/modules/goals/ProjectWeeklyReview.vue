@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import type { GoalOverview, LocaleCode, WorkbenchDoc, WorkbenchTodo } from '../../../contracts';
 import type { ProjectVerificationView, ReadingReviewLink } from '../../../contracts/project-verification';
 import { buildProjectReviewTask, confirmedProjectResults, formatConfirmedProjectResults, projectWeekReview,
-  REVIEW_LIST_LIMIT, reviewProjects } from '../../../core/modules/goals/project-review';
+  REVIEW_LIST_LIMIT, reviewProjects } from '../../../contracts/project-review';
 import ProjectVerificationPanel from './ProjectVerificationPanel.vue';
 
 const props = defineProps<{

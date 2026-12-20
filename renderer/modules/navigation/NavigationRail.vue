@@ -55,7 +55,11 @@ const {
           <span class="nav-label">{{ tr('nav.tasks') }}</span>
           <span v-if="activeTodoCount" class="nav-badge">{{ activeTodoCount }}</span>
         </button>
-        <button v-if="isDemo" :title="tr('nav.goal')" @click="openPage({ kind: 'goal' })">
+        <button
+          :class="{ active: activePrimaryView === 'goals' && !currentPage }"
+          :title="tr('nav.goal')"
+          @click="switchPrimaryView('goals')"
+        >
           <i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path :d="ICON_PATHS.goal" /></svg></i>
           <span class="nav-label">{{ tr('nav.goal') }}</span>
         </button>

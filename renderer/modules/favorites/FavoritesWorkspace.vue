@@ -276,6 +276,8 @@ async function removeItem(id: string): Promise<void> {
       </div>
     </header>
 
+    <slot name="reading-review" />
+
     <p v-if="error" class="favorites-error" role="alert">{{ error }}</p>
     <div class="favorites-layout">
       <nav class="favorites-folders" :aria-label="label('收藏分类', 'Favorite folders')">

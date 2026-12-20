@@ -11,8 +11,8 @@ import { resolveVaultFilePath } from '../../vault/path';
 import { projectReviewSnapshot, projectWeekReview, reviewProjects } from '../goals/project-review';
 import { listReadingReviews } from '../reader/reading-review';
 import { listProjectVerifications } from '../verification/project-verification';
-import { refreshDreamProject } from './project-refresh';
-import { dreamSourceVersion } from './digest-schedule';
+import { refreshDreamProject, syncOfflineMarkdownOutputs } from './project-refresh';
+import { dreamSourceVersion, MAX_NOTE_BYTES, readDreamNote } from './digest-schedule';
 import { parseAgentFrontmatter } from './frontmatter-discovery';
 import { parseSourceOutcomes, prepareReceiptDirectory, saveSourceResult, sourceWaiting, type SourceOutcome } from './source-receipt';
 import type { ProcessedSourceRecord } from '../../storage/dream-repository';
@@ -157,6 +157,20 @@ function weeklyInput(db: DataDb, vault: string, project: string, day: string, no
   return { ...model, sources, basis, weekly: { ...snapshot, evidenceCandidates: sources.map(row => row.path), reading } };
 }
 
+export function projectDreamStatus(db: DataDb, task: ProjectDreamTask, project: string, now = new Date()) {
+  projectPath(project);
+  const schedule = db.getSetting<ProjectSchedule>(settingKey(task, project));
+  const enabled = Boolean(schedule?.directory);
+  return {
+    enabled,
+    project,
+    directory: schedule?.directory || undefined,
+    activeUntil: schedule?.batch && Date.parse(schedule.batch.expiresAt) > +now ? schedule.batch.expiresAt : undefined,
+    workSince: schedule?.workSince === undefined ? undefined : localDay(new Date(schedule.workSince)),
+    lastCompletedPath: schedule?.completed?.path ?? undefined,
+  };
+}
+
 export function claimProjectDream(db: DataDb, vault: string, task: ProjectDreamTask, project: string, now = new Date()) {
   projectPath(project);
   const key = settingKey(task, project);
@@ -213,8 +227,16 @@ export function claimProjectDream(db: DataDb, vault: string, task: ProjectDreamT
   });
 }
 
-export type ProjectReceipt = { state: 'draft'; title: string; markdown: string; sources: string[]; outcomes?: SourceOutcome[] } |
-  { state: 'no-outcome'; reason: string; outcomes?: SourceOutcome[] };
+export type ProjectReceipt =
+  | {
+      state: 'draft';
+      path?: string;
+      title?: string;
+      markdown?: string;
+      sources?: string[];
+      outcomes?: SourceOutcome[];
+    }
+  | { state: 'no-outcome'; reason: string; outcomes?: SourceOutcome[] };
 
 function writeDraft(directory: string, fileName: string, markdown: string) {
   const target = path.join(directory, fileName);
@@ -231,6 +253,16 @@ function writeDraft(directory: string, fileName: string, markdown: string) {
   } finally {
     fs.rmSync(temp, { force: true });
   }
+}
+
+function validSourceList(sources: unknown, paths: Set<string>, outcomes: Map<string, SourceOutcome>, task: ProjectDreamTask): sources is string[] {
+  return (
+    Array.isArray(sources) &&
+    sources.length <= paths.size &&
+    new Set(sources).size === sources.length &&
+    sources.every((source) => typeof source === 'string' && paths.has(source) && !outcomes.has(source)) &&
+    (task !== 'work-capture' || sources.length > 0)
+  );
 }
 
 export function finishProjectDream(db: DataDb, vault: string, task: ProjectDreamTask, project: string,
@@ -261,13 +293,63 @@ export function finishProjectDream(db: DataDb, vault: string, task: ProjectDream
     }
     const paths = new Set(batch.sources.map(row => row.path));
     const outcomes = parseSourceOutcomes(body?.outcomes, task === 'work-capture' ? paths : new Set());
+    let citedSources: string[] = [];
+    let fileFirstPath: string | null = null;
+
     if (body?.state === 'draft') {
-      if (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 160 || /[\r\n]/.test(body.title) ||
-        typeof body.markdown !== 'string' || !body.markdown.trim() || Buffer.byteLength(body.markdown) > 64 * 1024 ||
-        !Array.isArray(body.sources) || body.sources.length > paths.size ||
-        new Set(body.sources).size !== body.sources.length ||
-        body.sources.some(source => !paths.has(source) || outcomes.has(source)) || (task === 'work-capture' && !body.sources.length)) {
-        throw new StorageError('INVALID_DREAM_RECEIPT', '请回传合规的草稿正文和本批来源。');
+      if (body.markdown !== undefined) {
+        if (
+          typeof body.title !== 'string' ||
+          !body.title.trim() ||
+          body.title.length > 160 ||
+          /[\r\n]/.test(body.title) ||
+          typeof body.markdown !== 'string' ||
+          !body.markdown.trim() ||
+          Buffer.byteLength(body.markdown) > 64 * 1024 ||
+          !validSourceList(body.sources, paths, outcomes, task)
+        ) {
+          throw new StorageError('INVALID_DREAM_RECEIPT', '请回传合规的草稿正文和本批来源。');
+        }
+        citedSources = body.sources;
+      } else {
+        existingDirectory(vault, project, schedule.directory);
+        const targetRel = (typeof body.path === 'string' && body.path.trim() ? body.path.trim() : batch.outputPath).replaceAll('\\', '/');
+        const existingReports = new Set((model?.review.reports ?? []).map((doc) => doc.relPath.replaceAll('\\', '/')));
+        if (
+          path.posix.dirname(targetRel) !== schedule.directory ||
+          !targetRel.endsWith('.md') ||
+          path.posix.basename(targetRel).startsWith('.') ||
+          paths.has(targetRel) ||
+          existingReports.has(targetRel)
+        ) {
+          throw new StorageError('INVALID_DREAM_OUTPUT', '直写草稿必须位于本轮授权产物目录，且不得覆盖既有原件或既有周报。');
+        }
+        const note = readDreamNote(vault, targetRel);
+        const rawText = note?.toString('utf8') ?? '';
+        const meta = parseAgentFrontmatter(rawText);
+        const prose = rawText.replace(/^(?:\uFEFF)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim();
+        const effectiveTitle = (typeof body.title === 'string' && body.title.trim() ? body.title : meta?.title ?? '').trim();
+        if (
+          !note ||
+          note.byteLength > MAX_NOTE_BYTES ||
+          !meta?.generatedByAgent ||
+          !prose ||
+          !effectiveTitle ||
+          effectiveTitle.length > 160 ||
+          /[\r\n]/.test(effectiveTitle) ||
+          !validSourceList(meta.sources, paths, outcomes, task) ||
+          (body.sources !== undefined &&
+            (!validSourceList(body.sources, paths, outcomes, task) ||
+              body.sources.length !== meta.sources.length ||
+              body.sources.some((s) => !meta.sources.includes(s))))
+        ) {
+          throw new StorageError(
+            'INVALID_DREAM_RECEIPT',
+            '直写 Markdown 草稿需包含 generatedBy: agent、title、合规 sources frontmatter 及正文。',
+          );
+        }
+        citedSources = meta.sources;
+        fileFirstPath = targetRel;
       }
     } else if (body?.state !== 'no-outcome' || task !== 'work-capture' ||
       typeof body.reason !== 'string' || !body.reason.trim() || body.reason.length > 500) {
@@ -276,20 +358,27 @@ export function finishProjectDream(db: DataDb, vault: string, task: ProjectDream
       const [source] = batch.sources;
       outcomes.set(source.path, { path: source.path, state: 'no-value', reason: body.reason.trim() });
     }
-    const cited = body.state === 'draft' ? body.sources.length : 0;
+    const cited = body.state === 'draft' ? citedSources.length : 0;
     if (task === 'work-capture' && cited + outcomes.size !== paths.size) {
       throw new StorageError('INVALID_DREAM_RECEIPT', '每份来源都需要成果引用或单独的处理状态。');
     }
     let draft: string | null = null;
     if (body.state === 'draft') {
-      const sourceLines = [...new Set(body.sources)].map(source => '  - ' + JSON.stringify(source));
-      const metadata = ['---', 'generatedBy: agent', 'title: ' + JSON.stringify(body.title.trim()),
-        'dreamTask: ' + task, 'sources:', ...sourceLines, '---', '', body.markdown.trim(), ''];
-      const directory = existingDirectory(vault, project, schedule.directory);
-      writeDraft(directory, path.basename(batch.outputPath), metadata.join('\n'));
-      draft = batch.outputPath;
+      if (fileFirstPath) {
+        draft = fileFirstPath;
+      } else {
+        const sourceLines = [...new Set(citedSources)].map(source => '  - ' + JSON.stringify(source));
+        const metadata = ['---', 'generatedBy: agent', 'title: ' + JSON.stringify(body.title!.trim()),
+          'dreamTask: ' + task, 'sources:', ...sourceLines, '---', '', body.markdown!.trim(), ''];
+        const directory = existingDirectory(vault, project, schedule.directory);
+        writeDraft(directory, path.basename(batch.outputPath), metadata.join('\n'));
+        draft = batch.outputPath;
+      }
     }
     const timestamp = now.toISOString();
+    if (draft) {
+      syncOfflineMarkdownOutputs(db, vault, [draft], timestamp);
+    }
     if (task === 'work-capture') for (const row of batch.sources) {
       saveSourceResult(db, task, RULE_VERSION, batchId, row, timestamp, outcomes.get(row.path));
     }

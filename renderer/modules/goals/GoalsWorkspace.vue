@@ -252,8 +252,13 @@ function historyDate(timestamp: string) {
 </script>
 
 <template>
-  <div class="workspace-body goals-workspace">
-    <h1>{{ tr('nav.goal') }}</h1>
+  <div class="goals-workspace">
+    <header class="hub-header">
+      <div class="hub-header-left">
+        <slot name="leading" />
+        <h1>{{ tr('nav.goal') }}</h1>
+      </div>
+    </header>
     <p v-if="!overview || readOnly" class="hint">{{ tr('goals.noWorkspace') }}</p>
 
     <div v-if="error" class="goals-error" role="alert">
@@ -458,5 +463,7 @@ function historyDate(timestamp: string) {
         </div>
       </form>
     </section>
+
+    <slot name="weekly-review" />
   </div>
 </template>

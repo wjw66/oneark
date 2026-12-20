@@ -62,6 +62,18 @@ function assertGitClean(root: string): void {
   if (conflicts.trim()) throw Error('Git 业务快照有未解决的冲突，请先保留并核对两端版本');
 }
 
+function validateDb(db: DatabaseSync): string {
+  if (db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok' || checkVersion(db) !== DATA_SCHEMA_VERSION) {
+    throw Error('业务快照校验失败或版本不同，请用同版本 OneArk');
+  }
+  const meta = db.prepare('SELECT value FROM workspace_meta WHERE key=?');
+  const id = meta.get('workspace_id')?.value;
+  if (typeof id !== 'string' || !id || meta.get('workspace_mode')?.value !== 'real') {
+    throw Error('只支持 OneArk 正式知识库的业务快照');
+  }
+  return id;
+}
+
 function validate(data: Buffer): string {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-state-check-'));
   try {
@@ -69,18 +81,41 @@ function validate(data: Buffer): string {
     fs.writeFileSync(file, data, { mode: 0o600 });
     const db = new DatabaseSync(file, { readOnly: true });
     try {
-      if (db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok' || checkVersion(db) !== DATA_SCHEMA_VERSION) {
-        throw Error('业务快照校验失败或版本不同，请用同版本 OneArk');
-      }
-      const meta = db.prepare('SELECT value FROM workspace_meta WHERE key=?');
-      const id = meta.get('workspace_id')?.value;
-      if (typeof id !== 'string' || !id || meta.get('workspace_mode')?.value !== 'real') {
-        throw Error('只支持 OneArk 正式知识库的业务快照');
-      }
-      return id;
+      return validateDb(db);
     } finally {
       db.close();
     }
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 4 });
+  }
+}
+
+/**
+ * Produces a compacted Git business snapshot from `.ark/data.db` without mutating the live database:
+ * strips redundant `assets.body` full-text cache for disk-backed files (`is_inbox = 0`, whose
+ * authoritative files already live in the Git repository and repopulate `data.db` + `index.db` on open),
+ * while keeping `is_inbox = 1` quick captures, read states, fingerprints, tasks, goals, reviews and Dream ledgers intact.
+ */
+function buildCompactedSnapshot(local: Buffer): Buffer {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-state-compact-'));
+  try {
+    const file = path.join(temporary, 'compact.db');
+    fs.writeFileSync(file, local, { mode: 0o600 });
+    const db = new DatabaseSync(file);
+    try {
+      validateDb(db);
+      db.exec('PRAGMA journal_mode = DELETE');
+      db.exec("UPDATE assets SET body = '' WHERE is_inbox = 0 AND body <> ''");
+      db.exec('VACUUM');
+      validateDb(db);
+    } finally {
+      db.close();
+    }
+    const compacted = fs.readFileSync(file);
+    if (compacted.byteLength >= limit) {
+      throw Error('业务库已达到 GitHub 单文件限制，请使用独立备份');
+    }
+    return compacted;
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 4 });
   }
@@ -119,16 +154,27 @@ export function exportGitState(vault: string) {
   if (sharedSha && sharedSha !== marker?.shared && sharedSha !== localSha) {
     throw Error('Git 已有另一份业务快照，请先核对并导入，当前版本未被覆盖');
   }
-  validate(local);
+  if (marker && marker.local === localSha && sharedSha && marker.shared === sharedSha) {
+    validate(local);
+    assertWorkspaceClosed(ark);
+    assertGitClean(root);
+    if (!unchanged(localFile, localSha) || !unchanged(sharedFile, sharedSha)) {
+      throw Error('业务库或 Git 快照刚刚变化，请重新核对');
+    }
+    return { snapshot: snapshotRelPath, sha256: sharedSha, changed: false };
+  }
+  const compacted = buildCompactedSnapshot(local);
+  const nextSharedSha = digest(compacted);
   assertWorkspaceClosed(ark);
   assertGitClean(root);
   if (!unchanged(localFile, localSha) || !unchanged(sharedFile, sharedSha)) throw Error('业务库或 Git 快照刚刚变化，请重新核对');
-  if (sharedSha !== localSha) {
+  const changed = sharedSha !== nextSharedSha;
+  if (changed) {
     fs.mkdirSync(sharedDir, { recursive: true, mode: 0o700 });
-    writeAtomic(sharedFile, local);
+    writeAtomic(sharedFile, compacted);
   }
-  writeAtomic(markerFile, JSON.stringify({ shared: localSha, local: localSha }) + '\n');
-  return { snapshot: snapshotRelPath, sha256: localSha, changed: sharedSha !== localSha };
+  writeAtomic(markerFile, JSON.stringify({ shared: nextSharedSha, local: localSha }) + '\n');
+  return { snapshot: snapshotRelPath, sha256: nextSharedSha, changed };
 }
 
 export function importGitState(vault: string) {

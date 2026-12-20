@@ -8,6 +8,7 @@ import { StorageError } from '../../storage/errors';
 import { resolveVaultFilePath } from '../../vault/path';
 import { localDay } from '../../util/local-day';
 import { parseAgentFrontmatter, recordFileFirstCaptureDigest } from './frontmatter-discovery';
+import { syncOfflineMarkdownOutputs } from './project-refresh';
 import { parseSourceOutcomes, prepareReceiptDirectory, saveSourceResult, sourceWaiting, type SourceOutcome } from './source-receipt';
 
 const KEY = 'dream_digest_schedule';
@@ -57,7 +58,7 @@ export function setDigestSchedule(db: DataDb, enabled: boolean): DigestScheduleS
   });
 }
 
-function readDreamNote(vault: string, relPath: string): Buffer | undefined {
+export function readDreamNote(vault: string, relPath: string): Buffer | undefined {
   try {
     const file = resolveVaultFilePath(vault, relPath);
     if (file !== path.join(fs.realpathSync(vault), relPath)) return;
@@ -224,6 +225,9 @@ export function finishDigestBatch(db: DataDb, vault: string, batchId: string, re
     const timestamp = now.toISOString();
     const received = !changed.length && outputs.length
       ? registerDigestOutputs(db, vault, batch, outputs, timestamp) : undefined;
+    if (received?.size) {
+      syncOfflineMarkdownOutputs(db, vault, received.keys(), timestamp);
+    }
     const linked = digestVersions(db, vault, received);
     const processed = db.dream.listProcessedSources(TASK, RULE);
     let missing = 0;

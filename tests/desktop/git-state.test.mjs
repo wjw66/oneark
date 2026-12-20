@@ -127,3 +127,70 @@ test('Git state moves a task and read history between two closed vaults', () => 
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test('exportGitState strips disk-backed assets.body cache from workspace.snapshot while preserving quick notes and lossless search recovery', () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-git-slim-'));
+  const a = path.join(root, '机器甲');
+  const b = path.join(root, '机器乙');
+  fs.mkdirSync(a);
+  fs.mkdirSync(b);
+  const largeDocBody = '# 架构长文\n\n唯一检索锚点_SLIM_SNAPSHOT_ANCHOR\n\n' + '架构细节段落与实验对比记录。\n'.repeat(16000);
+  for (const vault of [a, b]) {
+    fs.mkdirSync(path.join(vault, '02-areas/AI技术'), { recursive: true });
+    fs.writeFileSync(path.join(vault, '02-areas/AI技术/长文资料.md'), largeDocBody, 'utf8');
+  }
+
+  const store = new WorkspaceStore();
+  try {
+    store.open(a);
+    const diskDoc = store.getWorkbenchSnapshot().docs.find(d => d.relPath === '02-areas/AI技术/长文资料.md');
+    store.setDocReadStatus(diskDoc.assetId, true);
+    const quick = store.createQuickCapture({
+      requestId: 'slim-quick-1',
+      kind: 'text',
+      text: '跨机保留随手记正文_QUICK_BODY_ANCHOR',
+    }).docs[0];
+    store.close();
+
+    const localDbSizeBefore = fs.statSync(path.join(a, '.ark/data.db')).size;
+    const exported = exportGitState(a);
+    assert.equal(exported.changed, true);
+    assert.equal(exportGitState(a).changed, false);
+
+    // Live data.db must remain untouched, while workspace.snapshot shrinks dramatically
+    assert.equal(fs.statSync(path.join(a, '.ark/data.db')).size, localDbSizeBefore);
+    const snapshotPath = path.join(a, '.oneark-state/workspace.snapshot');
+    const snapshotSize = fs.statSync(snapshotPath).size;
+    assert.ok(
+      snapshotSize < localDbSizeBefore * 0.45,
+      `Expected compacted snapshot (${snapshotSize} B) to be <45% of live data.db (${localDbSizeBefore} B)`,
+    );
+
+    const inspectSnap = new DatabaseSync(snapshotPath, { readOnly: true });
+    try {
+      const diskRow = inspectSnap.prepare('SELECT body FROM assets WHERE is_inbox = 0 AND rel_path = ?').get('02-areas/AI技术/长文资料.md');
+      const inboxRow = inspectSnap.prepare('SELECT body FROM assets WHERE is_inbox = 1 AND asset_id = ?').get(quick.assetId);
+      assert.equal(diskRow.body, '');
+      assert.match(inboxRow.body, /QUICK_BODY_ANCHOR/);
+    } finally {
+      inspectSnap.close();
+    }
+
+    // Copy snapshot (and quick note file) to Machine B, import, open, and verify lossless recovery
+    copySnapshot(a, b);
+    fs.mkdirSync(path.dirname(path.join(b, quick.relPath)), { recursive: true });
+    fs.copyFileSync(path.join(a, quick.relPath), path.join(b, quick.relPath));
+    assert.equal(importGitState(b).changed, true);
+
+    store.open(b);
+    const restoredDoc = store.getWorkbenchSnapshot().docs.find(d => d.relPath === '02-areas/AI技术/长文资料.md');
+    assert.equal(restoredDoc.readStatus, 'read');
+    assert.match(store.getDocumentBody(restoredDoc.assetId), /SLIM_SNAPSHOT_ANCHOR/);
+    assert.equal(store.searchWorkbench('SLIM_SNAPSHOT_ANCHOR').docs.length, 1);
+    assert.equal(store.searchWorkbench('QUICK_BODY_ANCHOR').docs.length, 1);
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

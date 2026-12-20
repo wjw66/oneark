@@ -1,5 +1,11 @@
 .goals-workspace {
-  max-width: 1120px;
+  display: grid;
+  gap: 16px;
+}
+
+.favorites-workspace > .reading-review-panel,
+.favorites-workspace > details.card {
+  margin-bottom: 14px;
 }
 
 .goals-layout {

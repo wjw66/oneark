@@ -8,11 +8,24 @@ import { executeTask } from '../core/modules/tasks/service';
 import { exportGitState, importGitState } from '../core/modules/sync/git-state';
 import { claimDigestBatch, digestScheduleStatus, finishDigestBatch, type InboxReceipt } from '../core/modules/dream/digest-schedule';
 import { backupWorkspace, restoreWorkspace } from '../core/modules/sync/workspace-backup';
-import { claimProjectDream, configureProjectDream, finishProjectDream, PROJECT_DREAM_TASKS,
-  type ProjectDreamTask, type ProjectReceipt } from '../core/modules/dream/project-schedule';
+import {
+  claimProjectDream,
+  configureProjectDream,
+  finishProjectDream,
+  PROJECT_DREAM_TASKS,
+  projectDreamStatus,
+  type ProjectDreamTask,
+  type ProjectReceipt,
+} from '../core/modules/dream/project-schedule';
 import { resolveVaultFilePath } from '../core/vault/path';
 
-const DREAM_ACTIONS = ['dream-configure', 'dream-claim', 'dream-finish', 'dream-release'];
+const DREAM_ACTIONS = ['dream-status', 'dream-configure', 'dream-claim', 'dream-finish', 'dream-release'] as const;
+const LEGACY_DIGEST_ACTIONS: Record<string, (typeof DREAM_ACTIONS)[number]> = {
+  'digest-status': 'dream-status',
+  'digest-claim': 'dream-claim',
+  'digest-finish': 'dream-finish',
+  'digest-release': 'dream-release',
+};
 
 function readDreamReceipt(root: string, batch: string): unknown {
   if (!/^[a-f0-9-]{36}$/.test(batch)) throw Error('A batchId from dream-claim is required');
@@ -26,6 +39,7 @@ function readDreamReceipt(root: string, batch: string): unknown {
 function runDream(db: DataDb, root: string, op: string, args: string[]) {
   const [kind, project, batch, destination] = args;
   if (kind === 'inbox' && op !== 'dream-configure') {
+    if (op === 'dream-status') return digestScheduleStatus(db);
     if (op === 'dream-claim') return claimDigestBatch(db, root);
     if (!project) throw Error('A batchId from dream-claim is required');
     if (op === 'dream-finish' && args.length === 3 && batch === '--receipt') {
@@ -37,6 +51,7 @@ function runDream(db: DataDb, root: string, op: string, args: string[]) {
     throw Error('An explicit task kind and project directory are required');
   }
   const task = kind as ProjectDreamTask;
+  if (op === 'dream-status') return projectDreamStatus(db, task, project);
   if (op === 'dream-configure') {
     if (batch !== '--apply') throw Error('Project Dream configuration requires local --apply');
     if (args.length > 4 && (args.length !== 6 || args[4] !== '--since')) throw Error('Expected --since YYYY-MM-DD');
@@ -57,9 +72,10 @@ function main() {
   }
   if (dir && op === 'backup-workspace' && consent) return backupWorkspace(dir, consent);
   if (dir && op === 'restore-workspace' && consent) return restoreWorkspace(dir, consent);
-  const scheduled = ['digest-status', 'digest-claim', 'digest-finish', 'digest-release'];
-  if (!dir || !['status', 'create-todo', 'update-todo', ...scheduled, ...DREAM_ACTIONS].includes(op))
-    throw Error('Expected vault and status/create-todo/update-todo/export-state/import-state/backup-workspace/restore-workspace/digest-status/digest-claim/digest-finish/digest-release/dream-configure/dream-claim/dream-finish/dream-release');
+  const allowed = ['status', 'create-todo', 'update-todo', ...DREAM_ACTIONS, ...Object.keys(LEGACY_DIGEST_ACTIONS)];
+  if (!dir || !allowed.includes(op)) {
+    throw Error('Expected vault and ' + allowed.join('/'));
+  }
   const root = fs.realpathSync(dir);
   const file = path.join(root, '.ark', 'data.db');
   if (fs.realpathSync(file) !== file) throw Error('Workspace path mismatch');
@@ -74,22 +90,19 @@ function main() {
   } finally {
     read.close();
   }
-  if (DREAM_ACTIONS.includes(op)) {
+  if ((DREAM_ACTIONS as readonly string[]).includes(op)) {
     const db = new DataDb(file);
     try { return runDream(db, root, op, process.argv.slice(4)); } finally { db.close(); }
   }
   if (consent !== '--apply') throw Error('Explicit local --apply required');
-  if (scheduled.includes(op)) {
-    const db = new DataDb(file);
-    try {
-      if (op === 'digest-status') return digestScheduleStatus(db);
-      if (op === 'digest-claim') return claimDigestBatch(db, root);
-      const batchId = process.argv[5];
-      if (!batchId) throw Error('A batchId from digest-claim is required');
-      return finishDigestBatch(db, root, batchId, op === 'digest-release');
-    } finally {
-      db.close();
+  if (op in LEGACY_DIGEST_ACTIONS) {
+    const mapped = LEGACY_DIGEST_ACTIONS[op];
+    const batchArgs = process.argv.slice(5);
+    if ((op === 'digest-finish' || op === 'digest-release') && !batchArgs[0]) {
+      throw Error('A batchId from digest-claim is required');
     }
+    const db = new DataDb(file);
+    try { return runDream(db, root, mapped, ['inbox', ...batchArgs]); } finally { db.close(); }
   }
   const { context, input } = JSON.parse(fs.readFileSync(0, 'utf8'));
   if (context?.workspaceId !== workspaceId || !context.requestId)

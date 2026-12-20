@@ -205,12 +205,14 @@ async function verify() {
   await submit('task-smoke');
   await click('#nav button:nth-of-type(2)');
   await wait("document.body.innerText.includes('task-smoke')");
-  await click('#nav button:nth-of-type(3)');
+  await click('#nav button[title="目标规划"]');
+  await wait("Boolean(document.querySelector('.goals-workspace'))");
+  await click('#nav button[title="文件空间"]');
   phase = 'checking Files workspace layout and search';
   await click('.files-main-pane .file-row button.file');
   await verifyChecklist('.files-prose-card .md-prose');
   await verifyNarrowReader('.files-prose-card .md-prose');
-  for (const index of [4, 5, 1]) await click('#nav button:nth-of-type(' + index + ')');
+  for (const index of [5, 6, 1]) await click('#nav button:nth-of-type(' + index + ')');
   await click('#searchBtn');
   await wait("document.querySelector('#lookup input')===document.activeElement");
   store.close();

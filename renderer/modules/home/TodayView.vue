@@ -369,11 +369,11 @@ const {
           <section class="card home-goals">
             <div class="head">
               <h2>{{ tr('section.goal') }}</h2>
-              <button class="link" @click="openPage({ kind: 'goal' })">{{ tr('btn.goal') }}</button>
+              <button class="link" @click="switchPrimaryView('goals')">{{ tr('btn.goal') }}</button>
             </div>
             <ul v-if="focusedGoals.length" class="home-goal-list">
               <li v-for="goal in focusedGoals" :key="goal.goalId">
-                <button type="button" @click="openPage({ kind: 'goal', goalId: goal.goalId })">
+                <button type="button" @click="switchPrimaryView('goals', goal.goalId)">
                   <strong>{{ goal.title }}</strong>
                   <small>{{ tr('goals.stage.' + goal.stage) }}</small>
                 </button>

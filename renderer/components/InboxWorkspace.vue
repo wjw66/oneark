@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type {
   CaptureDigestRecord,
   LocaleCode,
@@ -34,12 +34,18 @@ const emit = defineEmits<{
   'convert-todo': [doc: WorkbenchDoc];
   'update-digest': [digestId: string, status: 'pending_review' | 'digested' | 'dismissed'];
   'captured': [];
-  'open-cycle': [];
+  'refresh': [];
   notify: [text: string, tone?: 'info' | 'error'];
 }>();
 
 const en = computed(() => props.locale === 'en-US');
 const activeTab = ref<InboxTab>(props.initialTab ?? 'pending');
+watch(
+  () => props.initialTab,
+  (tab) => {
+    if (tab) activeTab.value = tab;
+  },
+);
 const searchText = ref('');
 
 // Top zero-friction inline composer state (preserves draft on failure + requestId idempotency)
@@ -281,8 +287,8 @@ function previewSnippet(doc: WorkbenchDoc): string {
       </div>
 
       <div class="inbox-search-wrap">
-        <button v-if="!isDemo" type="button" class="btn" @click="emit('open-cycle')">
-          {{ en ? 'Knowledge review' : '开始归纳' }}
+        <button v-if="!isDemo" type="button" class="btn" :disabled="busy" @click="emit('refresh')">
+          {{ en ? 'Refresh Proposals' : '刷新提案' }}
         </button>
         <input
           v-model="searchText"
@@ -450,6 +456,8 @@ function previewSnippet(doc: WorkbenchDoc): string {
         </button>
       </div>
     </section>
+
+    <slot name="cycle" :select-tab="(t: InboxTab) => (activeTab = t)" />
 
     <!-- 三态切换：待归纳 | 已归纳变化 | 全部记录 -->
     <div class="reviews-filter-bar" role="tablist">

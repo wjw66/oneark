@@ -1,5 +1,7 @@
 # OneArk Windows 编译与运行
 
+[全景使用手册与 Agent 提示词库](USER-AND-AGENT-GUIDE.md) · [WorkBuddy 定时自动化](WorkBuddy-Dream.md)
+
 ## 环境
 
 - Windows 11 x64。下列命令在 PowerShell 中执行。
@@ -17,10 +19,10 @@ node .\resources\app\dist\cli\index.js "D:\知识库\example-vault" status
 
 ## 获取源码并编译
 
-以下为 M4-03 验证分支。使用源码压缩包时，解压并进入含 package.json 的目录，从检查 Node 版本开始。
+使用源码压缩包时，解压并进入含 `package.json` 的目录，从检查 Node 版本开始。
 
 ```powershell
-git clone --branch verify/m4-03 --single-branch https://github.com/wjw66/oneark.git
+git clone https://github.com/wjw66/oneark.git
 cd oneark
 node --version
 npm.cmd install -g pnpm@11.28.5
@@ -48,7 +50,7 @@ pnpm.cmd exec electron . --vault "D:\知识库\example-vault"
 
 ## 换电脑时同步状态
 
-文档和 `.oneark-favorites.json` 按普通文件提交到知识库的私有 Git 仓库。待办、已读状态、目标等业务数据可用同一仓库的 `.oneark-state/workspace.snapshot` 交接。快照会包含完整业务库内容，请先确认这些资料可以存入这个私库。
+文档和 `.oneark-favorites.json` 按普通文件提交到知识库的私有 Git 仓库。待办、已读状态、目标等业务数据可用同一仓库的 `.oneark-state/workspace.snapshot` 交接。导出快照时会自动剥离磁盘普通文档（`is_inbox = 0`）的冗余全文缓存并压缩体积（保留随手记原文、指纹、阅读状态、待办、目标与 Dream 台账；另一端打开时自动从磁盘原文件恢复全文索引），快照仍包含业务记录，请先确认这些资料可以存入这个私库。
 
 **离开当前电脑时**，通过托盘菜单完全退出 OneArk 和其他写入工具。在 OneArk 源码目录执行：
 
@@ -100,7 +102,7 @@ Dream 已完成的产物及任务状态随完整备份恢复。未提交的回�
 
 ## 外部定时归纳
 
-WorkBuddy 的随手记归纳、工作成果沉淀和项目周复盘分别配置，见 [WorkBuddy-Dream.md](WorkBuddy-Dream.md)。以下旧命令继续用于随手记独立调度。
+WorkBuddy 的随手记归纳、工作成果沉淀和项目周复盘分别配置，见 [WorkBuddy-Dream.md](WorkBuddy-Dream.md)，日常可用 `dream-status inbox` 或 `dream-status work-capture "<PROJECT>"` 只读查看状态。以下旧命令继续作为兼容别名保留用于随手记独立调度。
 
 先在「AI 工作成果 → 知识库循环 → 定时归纳交接」启用本库的外部领取，再由有本机工作区访问权限的调度器运行。以下命令对 Mac 和 Windows 相同，替换知识库路径。
 

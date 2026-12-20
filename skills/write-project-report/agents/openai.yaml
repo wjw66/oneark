@@ -1,0 +1,4 @@
+interface:
+  display_name: "研发周报与月报"
+  short_description: "从工作记录提炼客户进展、技术取舍和交付风险，支持审稿与预演"
+  default_prompt: "用 $write-project-report 对照上期汇报和本期记录写周报。"

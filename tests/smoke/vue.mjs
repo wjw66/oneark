@@ -390,7 +390,11 @@ try {
   assert.equal(find(n => n.props.class === 'focus-chrome is-scrolled').props.inert, false);
   await click(find(n => n.props['aria-label'] === '返回'));
   assert.equal(reader(), undefined);
-  await click(nav()[2]);
+  const filesNav = () => nav().find(n => n.props.title === '文件空间');
+  const goalsNav = () => nav().find(n => n.props.title === '目标规划');
+  const inboxNav = () => nav().find(n => n.props.title === '随手记');
+  assert.ok(goalsNav(), 'Real vault must display Goals in primary left sidebar');
+  await click(filesNav());
   await openSample();
   assert.ok(reader().props.class.includes('files-main-pane'));
   assert.equal(reader().props['data-reading-tone'], 'ink');
@@ -568,7 +572,7 @@ try {
   const runsNav = () => nav().find(n => n.props.title === 'AI 工作成果');
   const cycleAction = label => find(n => n.type === 'button' &&
     (n.text.trim() === label || n.children.some(child => child.text.trim() === label)));
-  await click(runsNav());
+  await click(inboxNav());
   assert.equal((await window.oneark.dream.digestSchedule()).data.enabled, false);
   await click(button('启用定时归纳'));
   assert.equal((await window.oneark.dream.digestSchedule()).data.enabled, true);
@@ -590,7 +594,6 @@ try {
   await click(cycleAction('归纳待确认'));
   assert.ok(find(n => n.props.role === 'tab' && n.props['aria-selected'] && n.children.some(c => c.text === '已归纳变化')));
   await click(button('退回待归纳'));
-  await click(button('开始归纳'));
   await click(cycleAction('刷新提案'));
   assert.equal(store.listCaptureDigests()[0].status, 'dismissed');
   saveDigest('补上验证证据');
@@ -602,6 +605,11 @@ try {
   assert.equal(store.listCaptureDigests()[0].status, 'digested');
   assert.ok(readFileSync(resolve(root, originalNote.relPath), 'utf8').includes('capture-smoke'));
 
+  // Verify AI 工作成果 page stays clean & uncluttered while Goals is directly accessible from sidebar & Today
+  await click(runsNav());
+  assert.equal(find(n => n.props.id === 'project-review-name'), undefined);
+  await click(goalsNav());
+  assert.ok(find(n => n.props.class === 'goals-workspace'));
   await click(nav()[0]);
   await click(button('查看进展　›'));
   const newTitle = '目标页面验收';
@@ -653,7 +661,7 @@ try {
   assert.ok(find(n => n.props.innerHTML?.includes('reader-check-482')));
   await click(find(n => n.props['aria-label'] === '返回'));
   assert.equal(id('goal-detail-title').text, newTitle);
-  await click(find(n => n.props['aria-label'] === '返回'));
+  await click(nav()[0]);
   const homeGoals = find(n => n.props.class === 'home-goal-list');
   assert.ok([...walk(homeGoals)].some(n => n.text === newTitle));
   assert.ok([...walk(homeGoals)].some(n => n.text === '里程碑达成 1/1'));
@@ -684,8 +692,7 @@ try {
     await settle();
   };
   await syncReviewFiles([evidencePath, oldPath, privatePath, outsidePath]);
-  await click(runsNav());
-  await click(cycleAction('刷新提案'));
+  await click(goalsNav());
   const reviewCopy = () => button('复制项目复盘任务');
   assert.equal(reviewCopy().props.disabled, true);
   await chooseOption(id('project-review-name'), projectPath);
@@ -719,7 +726,7 @@ try {
   await click(find(n => n.props['aria-label'] === '返回'));
   await click(button('核对连接恢复'));
   assert.equal(nav()[1].props.class, 'active');
-  await click(runsNav());
+  await click(goalsNav());
   await click(reviewCopy());
   assert.equal(parseClipboard().projectPath, projectPath);
   assert.equal(parseClipboard().week.start, weekly.week.start);
@@ -847,7 +854,7 @@ try {
   await submitVerification('保存对照反馈');
   assert.equal((await readingRows())[0].attempts[0].nextDate, '2099-01-10');
   await click(button('转入项目验证'));
-  assert.equal(readingDialog().open, false);
+  assert.equal(Boolean(readingDialog()?.open), false);
   assert.equal(id('verification-claim').value, '高并发时连接恢复仍然稳定');
   await fillInput(id('verification-criterion'), '100 个并发连接均恢复');
   await submitVerification('保存待验证');
@@ -857,6 +864,7 @@ try {
   assert.equal(readingDialog().open, true);
   assert.equal(find(n => n.props.class === 'reading-review-source').text, original);
   await click(button('关闭回顾'));
+  await click(favoriteNav());
   await click(button('延后一天'));
   assert.equal((await readingRows())[0].deferredUntil, '2099-01-11');
   assert.equal((await readingRows())[0].attempts[0].nextDate, '2099-01-10');
@@ -873,6 +881,7 @@ try {
   await fillInput(id('reading-feedback-evidence'), '已有压力结果，仍需核对通过条件。');
   await submitVerification('保存对照反馈');
   await click(button('关闭回顾'));
+  await click(goalsNav());
   await click(button('查看本轮回顾'));
   assert.equal(find(n => n.props.class === 'reading-review-source').text, original);
   await click(button('关闭回顾'));

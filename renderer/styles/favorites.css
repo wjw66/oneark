@@ -32,6 +32,7 @@
 
 .favorites-folders { padding: 12px; }
 .favorites-folder-head { padding: 4px 2px 10px; }
+.favorites-folder-head > :first-child { white-space: nowrap; flex-shrink: 0; }
 .favorites-folder {
   display: flex;
   width: 100%;

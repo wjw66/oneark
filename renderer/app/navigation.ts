@@ -1,5 +1,25 @@
 import type { ReadingPoint } from '../modules/reader/readingLayout';
 
+export type PrimaryView =
+  | 'today'
+  | 'tasks'
+  | 'goals'
+  | 'files'
+  | 'inbox'
+  | 'memory'
+  | 'runs'
+  | 'reviews'
+  | 'favorites';
+
+export type SettingsTab = 'general' | 'briefs' | 'vault' | 'data';
+
+export interface WorkbenchNotice {
+  text: string;
+  tone?: 'info' | 'error';
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
 export type PageKind =
   | 'document'
   | 'brief'
