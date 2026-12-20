@@ -10,7 +10,7 @@ import type {
   VaultRenamedAsset,
 } from '../types';
 import { buildDynamicContainers, toDirContainerCode } from './catalog';
-import { scanVaultDisk } from './scanner';
+import { scanVaultDisk, type ScannedFile } from './scanner';
 import { discoverAgentFrontmatterOutputs } from '../modules/dream/frontmatter-discovery';
 
 export interface SyncVaultOutput {
@@ -19,50 +19,20 @@ export interface SyncVaultOutput {
   changes: VaultChangeEvent;
 }
 
-export function syncRealVault(params: {
-  vaultRoot: string;
-  dataDb: DataDb;
-  indexDb: IndexDb;
-  incremental?: boolean;
-  report?: import('./scanner').ScanReport;
-}): SyncVaultOutput {
-  const { vaultRoot, dataDb, indexDb } = params;
-  const start = performance.now();
-  const now = new Date().toISOString();
-
-  const existingAssets = dataDb.listDiskAssets();
-  const scan =
-    params.report ??
-    scanVaultDisk(
-      vaultRoot,
-      params.incremental
-        ? new Map(existingAssets.filter((a) => !a.isMissing).map((a) => [a.relPath, a]))
-        : undefined,
-    );
-  const isBaselineScan = !dataDb.getBaselineEstablishedAt();
-  const roleOverrides = dataDb.getSetting<Record<string, SemanticRoleCode>>('container_roles') ?? {};
-
-  // Pre-build container metadata map to resolve semanticRole per scanned file.
-  const preCounts = new Map<string, { total: number; unread: number }>();
-  const preliminaryContainers = buildDynamicContainers({
-    vaultRoot,
-    topLevelDirs: scan.topLevelDirs,
-    roleOverrides,
-    countsByContainer: preCounts,
-  });
-  const roleByContainer = new Map<string, SemanticRoleCode>(
-    preliminaryContainers.map((c) => [c.containerCode, c.semanticRole]),
-  );
-  roleByContainer.set('root', 'root');
-
+// The caller must supply matching scopes for stored and scanned files. Only
+// absent paths within that scope participate in rename/missing detection.
+export function planDiskChanges(
+  existingAssets: PersistedAssetRecord[], files: ScannedFile[], roleByContainer: Map<string, SemanticRoleCode>,
+  now: string, isBaselineScan: boolean, incremental: boolean,
+) {
   // Existing disk-backed assets (exclude inbox quick notes stored in .ark/inbox/).
   const existingByPath = new Map<string, PersistedAssetRecord>(existingAssets.map((a) => [a.relPath, a]));
-  const scannedPathSet = new Set(scan.files.map((f) => f.relPath));
+  const scannedPathSet = new Set(files.map((f) => f.relPath));
 
   // Frequency maps of inodes & fingerprints in current scan to guard against blind merging of duplicates.
   const fpFreq = new Map<string, number>();
   const inoFreq = new Map<string, number>();
-  for (const f of scan.files) {
+  for (const f of files) {
     fpFreq.set(f.fingerprint, (fpFreq.get(f.fingerprint) ?? 0) + 1);
     if (f.fsIno) {
       inoFreq.set(f.fsIno, (inoFreq.get(f.fsIno) ?? 0) + 1);
@@ -90,7 +60,6 @@ export function syncRealVault(params: {
   const renamed: VaultRenamedAsset[] = [];
   let newlyDiscovered = 0;
   let renamedCount = 0;
-  let missingCount = 0;
 
   const upserts: Array<{
     assetId: string;
@@ -99,7 +68,7 @@ export function syncRealVault(params: {
     containerCode: string;
     containerLabel: string;
     semanticRole: SemanticRoleCode;
-    fileTypeCode: (typeof scan.files)[number]['fileTypeCode'];
+    fileTypeCode: (typeof files)[number]['fileTypeCode'];
     sizeBytes: number;
     mtimeMs: number;
     fsIno: string;
@@ -110,7 +79,7 @@ export function syncRealVault(params: {
     initialReadStatus?: 'unknown' | 'unread';
   }> = [];
 
-  for (const file of scan.files) {
+  for (const file of files) {
     const containerCode = toDirContainerCode(file.topDir);
     const semanticRole = roleByContainer.get(containerCode) ?? 'custom';
     const existing = existingByPath.get(file.relPath);
@@ -123,7 +92,7 @@ export function syncRealVault(params: {
         existing.fsIno !== file.fsIno ||
         existing.mtimeMs !== file.mtimeMs;
       if (contentChanged) updatedIds.push(existing.assetId);
-      if (params.incremental && !contentChanged) continue;
+      if (incremental && !contentChanged) continue;
       upserts.push({
         assetId: existing.assetId,
         relPath: file.relPath,
@@ -232,8 +201,48 @@ export function syncRealVault(params: {
   }
 
   const toMarkMissing = missingCandidates.filter((c) => !migratedIds.has(c.assetId)).map((c) => c.assetId);
-  missingCount = toMarkMissing.length;
+  return { upserts, toMarkMissing, addedIds, updatedIds, renamed, newlyDiscovered, renamedCount };
+}
 
+export function syncRealVault(params: {
+  vaultRoot: string;
+  dataDb: DataDb;
+  indexDb: IndexDb;
+  incremental?: boolean;
+  report?: import('./scanner').ScanReport;
+}): SyncVaultOutput {
+  const { vaultRoot, dataDb, indexDb } = params;
+  const start = performance.now();
+  const now = new Date().toISOString();
+
+  const existingAssets = dataDb.listDiskAssets();
+  const scan =
+    params.report ??
+    scanVaultDisk(
+      vaultRoot,
+      params.incremental
+        ? new Map(existingAssets.filter((a) => !a.isMissing).map((a) => [a.relPath, a]))
+        : undefined,
+    );
+  const isBaselineScan = !dataDb.getBaselineEstablishedAt();
+  const roleOverrides = dataDb.getSetting<Record<string, SemanticRoleCode>>('container_roles') ?? {};
+
+  // Pre-build container metadata map to resolve semanticRole per scanned file.
+  const preCounts = new Map<string, { total: number; unread: number }>();
+  const preliminaryContainers = buildDynamicContainers({
+    vaultRoot,
+    topLevelDirs: scan.topLevelDirs,
+    roleOverrides,
+    countsByContainer: preCounts,
+  });
+  const roleByContainer = new Map<string, SemanticRoleCode>(
+    preliminaryContainers.map((c) => [c.containerCode, c.semanticRole]),
+  );
+  roleByContainer.set('root', 'root');
+
+  const { upserts, toMarkMissing, addedIds, updatedIds, renamed, newlyDiscovered, renamedCount } =
+    planDiskChanges(existingAssets, scan.files, roleByContainer, now, isBaselineScan, !!params.incremental);
+  const missingCount = toMarkMissing.length;
   const hadIndexFailure = dataDb.getSetting<boolean>('index_dirty');
   const foldersChanged =
     JSON.stringify(scan.topLevelDirs) !== JSON.stringify(dataDb.getSetting('top_level_dirs'));

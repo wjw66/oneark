@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -510,5 +511,144 @@ test('workspace backup and restore commands preserve original files, reviews and
     const rejectedDestination = path.join(parent, '校验失败');
     assert.throws(() => run(backup, 'restore-workspace', rejectedDestination), /文件校验失败/);
     assert.equal(fs.existsSync(rejectedDestination), false);
+  });
+});
+
+test('offline project claims discover eligible changes without consuming proposals or scanning sibling projects', () => {
+  withVault((store, vault) => {
+    const project = '03-projects/同步演练';
+    const sibling = '03-projects/同步演练二';
+    const write = (rel, content) => {
+      fs.mkdirSync(path.dirname(path.join(vault, rel)), { recursive: true });
+      fs.writeFileSync(path.join(vault, rel), content);
+      return rel;
+    };
+    const original = write(project + '/设计判断.md', '# 原始判断');
+    const other = write(sibling + '/其他.md', '# 其他项目');
+    const previous = write(project + '/旧资料.txt', '旧版记录');
+    const stale = write(project + '/待移除.md', '将被删除');
+    store.syncFromWatcher();
+    const originalId = store.getWorkbenchSnapshot().docs.find(d => d.relPath === original).assetId;
+    store.setDocReadStatus(originalId, true);
+    const cmd = (kind, action, ...args) => cli(vault, 'dream-' + action, kind, project, ...args);
+    const work = (action, ...args) => cmd('work-capture', action, ...args);
+    const week = (action, ...args) => cmd('weekly-review', action, ...args);
+    const before = store.getDataDb().getScanSummary();
+    store.close();
+    const renamed = project + '/改名.md';
+    fs.renameSync(path.join(vault, original), path.join(vault, renamed));
+    fs.unlinkSync(path.join(vault, stale));
+    fs.unlinkSync(path.join(vault, other));
+    write(previous, '新版记录和检索标记');
+    const digest = write(project + '/归纳.md', '---\ngeneratedBy: agent\nartifact: false\n---\n归纳');
+    const fresh = write(project + '/补录/重试.md', '# 离线新增');
+    const proposal = write('.ark/proposals/untouched.json', '{}');
+    for (const dir of ['私密', '原始资料', 'private', '归档', 'archive', '.hidden', 'node_modules']) {
+      write(project + '/' + dir + '/保密.md', '# 不应出现在任务输入');
+    }
+    write(sibling + '/新增.md', '不应被索引');
+    if (process.platform !== 'win32') {
+      fs.symlinkSync(path.join(vault, sibling), path.join(vault, project, '资料链接'));
+      fs.symlinkSync(path.join(vault, sibling, '新增.md'), path.join(vault, project, '外部.md'));
+    }
+    assert.equal(work('claim').state, 'paused');
+    assert.equal(work('configure', '--apply', project).enabled, true);
+    assert.equal(week('configure', '--apply', project).enabled, true);
+    const { batch } = work('claim');
+    assert.deepEqual(batch.sources.map(r => r.path).sort(), [renamed, previous, fresh].sort());
+    assert.equal(batch.sources.find(r => r.path === renamed).assetId, originalId);
+    const later = write(project + '/新证据.md', '# 批次后新增');
+    assert.equal(work('claim').state, 'busy');
+    const inspect = (file, sql) => {
+      const db = new DatabaseSync(path.join(vault, '.ark', file), { readOnly: true });
+      try { return db.prepare(sql).all(); } finally { db.close(); }
+    };
+    const rows = inspect('data.db', 'SELECT rel_path FROM assets WHERE is_missing=0');
+    assert.deepEqual(rows.map(r => r.rel_path).sort(), ['资料.md', other, renamed, previous, fresh, digest].sort());
+    assert.deepEqual(JSON.parse(inspect('data.db', "SELECT value_json FROM kv_settings WHERE key='last_scan_summary'")[0].value_json), before);
+    assert.equal(inspect('index.db', "SELECT rel_path FROM docs_index WHERE body LIKE '%新版记录和检索标记%'")[0].rel_path, previous);
+    assert.equal(fs.readFileSync(path.join(vault, proposal), 'utf8'), '{}');
+    write(batch.receiptPath, JSON.stringify({ state: 'draft', title: '重试取舍', markdown: '关键判断', sources: batch.sources.map(r => r.path) }));
+    assert.equal(work('finish', batch.batchId).state, 'completed');
+    const review = week('claim').batch;
+    assert.deepEqual(review.sources.map(r => r.path).sort(), [previous, renamed, digest, fresh, later, batch.outputPath].sort());
+    write(review.receiptPath, JSON.stringify({ state: 'draft', title: '首版周复盘', markdown: '周复盘内容', sources: [digest] }));
+    assert.equal(week('finish', review.batchId).state, 'completed');
+    const saved = fs.readFileSync(path.join(vault, review.outputPath));
+    assert.equal(week('claim').state, 'already-completed');
+    const supplement = write(project + '/同周补充.md', '新增观察');
+    const extra = week('claim').batch;
+    assert.match(extra.outputPath, /周复盘补充草稿/);
+    assert.ok(extra.sources.some(r => r.path === supplement));
+    assert.deepEqual(fs.readFileSync(path.join(vault, review.outputPath)), saved);
+    assert.equal(week('release', extra.batchId).state, 'released');
+    fs.unlinkSync(path.join(vault, proposal));
+    store.open(vault);
+    assert.equal(store.getWorkbenchSnapshot().docs.find(d => d.assetId === originalId).readStatus, 'read');
+  });
+});
+
+test('offline scans abort on incomplete traversal or a concurrent commit and retry without a stale lease', t => {
+  withVault((store, vault) => {
+    const project = '03-projects/离线变更';
+    const folder = path.join(vault, project);
+    const child = path.join(folder, '记录');
+    fs.mkdirSync(child, { recursive: true });
+    const existing = path.join(child, '一.md');
+    fs.writeFileSync(existing, '原版');
+    const stamp = new Date(Date.now() - 60000);
+    fs.utimesSync(existing, stamp, stamp);
+    store.syncFromWatcher();
+    const db = store.getDataDb();
+    configureProjectDream(db, vault, 'work-capture', project, project);
+    const claim = () => claimProjectDream(db, vault, 'work-capture', project);
+    const first = claim().batch;
+    finishProjectDream(db, vault, 'work-capture', project, first.batchId, { state: 'no-outcome', reason: '已知' });
+    fs.writeFileSync(existing, '新版');
+    fs.utimesSync(existing, stamp, stamp);
+    fs.writeFileSync(path.join(child, '二.md'), '新证据');
+    const readdir = fs.readdirSync;
+    const failed = t.mock.method(fs, 'readdirSync', (dir, options) => {
+      if (dir === child) throw new Error('unreadable');
+      return readdir(dir, options);
+    });
+    try { assert.throws(claim, /项目扫描未完成/); } finally { failed.mock.restore(); }
+    const race = t.mock.method(fs, 'readdirSync', (dir, options) => {
+      if (dir === child) {
+        const writer = new DatabaseSync(db.dbPath);
+        try { writer.exec("UPDATE kv_settings SET updated_at = 'test' WHERE key='top_level_dirs'"); }
+        finally { writer.close(); }
+      }
+      return readdir(dir, options);
+    });
+    try { assert.throws(claim, /扫描期间工作区有更新/); } finally { race.mock.restore(); }
+    assert.equal(db.listDiskAssets().filter(d => !d.isMissing && d.relPath.startsWith(project)).length, 1);
+    const fresh = claim().batch;
+    assert.equal(fresh.sources.length, 2);
+    assert.notEqual(fresh.sources.find(row => row.assetId === first.sources[0].assetId).version, first.sources[0].version);
+    assert.equal(store.searchWorkbench('新版').docs.length, 1);
+  });
+});
+
+test('a partial scan never replaces a damaged search database or publishes a partial batch', () => {
+  withVault((store, vault) => {
+    const project = '03-projects/索引恢复';
+    fs.mkdirSync(path.join(vault, project), { recursive: true });
+    fs.writeFileSync(path.join(vault, project, '已有.md'), '现有资料');
+    store.syncFromWatcher();
+    configureProjectDream(store.getDataDb(), vault, 'weekly-review', project, project);
+    store.close();
+    const index = path.join(vault, '.ark', 'index.db');
+    fs.writeFileSync(index, 'damaged');
+    fs.writeFileSync(path.join(vault, project, '新增.md'), '本周新证据');
+    const claim = () => cli(vault, 'dream-claim', 'weekly-review', project);
+    assert.throws(claim, /搜索索引不可用/);
+    assert.equal(fs.readFileSync(index, 'utf8'), 'damaged');
+    const db = new DatabaseSync(path.join(vault, '.ark', 'data.db'), { readOnly: true });
+    try { assert.equal(db.prepare("SELECT COUNT(*) n FROM assets WHERE rel_path LIKE '%新增.md'").get().n, 0); }
+    finally { db.close(); }
+    store.open(vault);
+    store.close();
+    assert.equal(claim().batch.sources.length, 2);
   });
 });

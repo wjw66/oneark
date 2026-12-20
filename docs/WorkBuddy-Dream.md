@@ -14,7 +14,11 @@ node "<CLI>" "<VAULT>" dream-configure work-capture "<PROJECT>" --apply "<OUTPUT
 node "<CLI>" "<VAULT>" dream-configure weekly-review "<PROJECT>" --apply "<OUTPUT_DIR>"
 ```
 
-工作成果首次启用默认回看最近七天。起点随后保留，长时间停机后按每批最多八份续跑。本人需要补更早资料时，在 `work-capture` 配置命令末尾加 `--since YYYY-MM-DD`。运行前在 OneArk 扫描项目，让新增文件进入索引。若随手记和成果任务在桌面关闭时落盘，先重新打开并扫描，再领取周复盘。否则下一次扫描会识别到新增资料，并触发同周补充。
+工作成果首次启用默认回看最近七天。起点随后保留，长时间停机后按每批最多八份续跑。本人需要补更早资料时，在 `work-capture` 配置命令末尾加 `--since YYYY-MM-DD`。
+
+首次建库、开启随手记和授权项目后，日常执行不要求桌面打开。使用支持项目刷新功能的新版 CLI。每次领取工作成果或周复盘时，程序先检查已授权项目中的 .md 和 .txt 文件，单份不超过 256 KiB。私密、归档、隐藏目录和符号链接不会作为输入。每批仍最多取 8 份来源。
+
+建议先等随手记和工作成果处理结束，再触发周复盘。如果某份证据在领取之后才写入，同周再次领取会发现增量，并保留已有周稿。扫描因权限或并发修改失败时，处理报错后重新领取。测试记录与计划时间触发记录分开核对。
 
 ## 提示词 1 · 随手记归纳
 
@@ -62,5 +66,5 @@ node "<CLI>" "<VAULT>" dream-claim weekly-review "<PROJECT>"
 {"state":"draft","title":"项目周复盘标题","markdown":"Markdown 草稿正文","sources":["本批真实来源相对路径"]}
 node "<CLI>" "<VAULT>" dream-finish weekly-review "<PROJECT>" "<batchId>"
 
-报告当前周、产物路径及少量后续验证项。同周新增或更改证据后，扫描项目再运行本任务，有变化会领取补充草稿。遇到来源变化或目标冲突，保留已有文件并报告，需要重领时运行 dream-release weekly-review "<PROJECT>" "<batchId>"。
+报告当前周、产物路径及少量后续验证项。同周有新证据时，再运行本任务会自动刷新，按变化领取补充草稿。遇到来源变化或目标冲突，保留已有文件并报告，需要重领时运行 dream-release weekly-review "<PROJECT>" "<batchId>"。
 ```

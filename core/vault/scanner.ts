@@ -102,14 +102,21 @@ function deriveTitle(fileName: string, ext: string): string {
   return stem || fileName;
 }
 
-export type ScanCache = Map<string, Pick<ScannedFile, 'sizeBytes' | 'mtimeMs' | 'fsIno' | 'fingerprint'>>;
+export type ScanCache = Map<string, Pick<ScannedFile, 'sizeBytes' | 'mtimeMs' | 'fsIno' | 'fingerprint'> & { lastSeenAt?: string }>;
 export interface KnownFiles {
   touched: string[];
   topDirs: string[];
   summary: import('../../contracts').ScanSummary;
   files: ScannedFile[];
 }
-export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?: KnownFiles): ScanReport {
+interface ScanScope {
+  directory: string;
+  include: (relative: string, directory: boolean) => boolean;
+  maxBytes: number;
+  oversized: Set<string>;
+}
+
+export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?: KnownFiles, scope?: ScanScope): ScanReport {
   const realVaultRoot = fs.realpathSync(rawVaultRoot);
   const topLevelDirs: string[] = [];
   const files: ScannedFile[] = [];
@@ -145,6 +152,7 @@ export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?
       const absPath = path.join(absDir, name);
       const relPath = relDir ? `${relDir}/${name}` : name;
 
+      if (scope && (dirent.isSymbolicLink() || !scope.include(relPath, dirent.isDirectory()))) continue;
       if (dirent.isSymbolicLink()) {
         let realTarget: string;
         try {
@@ -200,6 +208,7 @@ export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?
           recordSkip(relPath, 'unreadable', false);
           continue;
         }
+        if (scope && realSubDir !== absPath) throw new Error('项目目录发生变化，请重新领取');
         if (visitedRealDirs.has(realSubDir)) {
           recordSkip(relPath, 'symlink_loop', false);
           continue;
@@ -220,6 +229,10 @@ export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?
           stat = fs.statSync(absPath);
         } catch {
           recordSkip(relPath, 'unreadable', true);
+          continue;
+        }
+        if (scope && (!stat.isFile() || stat.size > scope.maxBytes)) {
+          scope.oversized.add(relPath);
           continue;
         }
         handleFile(absPath, absPath, relPath, name, stat);
@@ -250,6 +263,8 @@ export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?
       const prior = previous?.get(relPath);
       const cached =
         prior &&
+        // Synchronizers sometimes preserve modification times during a rewrite.
+        (!scope || (prior.lastSeenAt && stat.ctimeMs < Date.parse(prior.lastSeenAt))) &&
         prior.sizeBytes === stat.size &&
         prior.mtimeMs === stat.mtimeMs &&
         prior.fsIno === String(stat.ino);
@@ -281,7 +296,7 @@ export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?
 
   // Fast path for in-place edits. An add, move, directory change or incomplete
   // event falls back to a metadata walk, preserving cross-directory rename matching.
-  if (known && known.touched.length) {
+  if (!scope && known && known.touched.length) {
     const touched = new Set(known.touched);
     const unchanged = known.files.filter((f) => !touched.has(f.relPath));
     if (unchanged.length + touched.size === known.files.length) {
@@ -311,7 +326,16 @@ export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?
       return scanVaultDisk(rawVaultRoot, previous);
     }
   }
-  walkDir(realVaultRoot, '', 0);
+  if (scope) {
+    const start = path.resolve(realVaultRoot, scope.directory);
+    if (!isInsideRoot(realVaultRoot, start) || fs.realpathSync(start) !== start) {
+      throw new Error('项目目录不可用，请检查授权路径');
+    }
+    walkDir(start, scope.directory, scope.directory.split('/').length);
+    if (skippedByReason.unreadable) throw new Error('项目扫描未完成，请检查文件权限后重试');
+  } else {
+    walkDir(realVaultRoot, '', 0);
+  }
 
   const skippedTotal =
     skippedByReason.hidden_file +

@@ -12,7 +12,7 @@ import { parseSourceOutcomes, prepareReceiptDirectory, saveSourceResult, sourceW
 
 const KEY = 'dream_digest_schedule';
 const LEASE_MS = 30 * 60_000;
-const MAX_NOTE_BYTES = 256 * 1024;
+export const MAX_NOTE_BYTES = 256 * 1024;
 const TASK = 'inbox';
 const RULE = 'v1';
 export interface InboxReceipt {
@@ -60,6 +60,7 @@ export function setDigestSchedule(db: DataDb, enabled: boolean): DigestScheduleS
 function readDreamNote(vault: string, relPath: string): Buffer | undefined {
   try {
     const file = resolveVaultFilePath(vault, relPath);
+    if (file !== path.join(fs.realpathSync(vault), relPath)) return;
     const stat = fs.statSync(file);
     if (!stat.isFile() || stat.size > MAX_NOTE_BYTES) return;
     const fd = fs.openSync(file, 'r');

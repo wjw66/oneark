@@ -32,11 +32,7 @@ try {
 
   const outputs = [];
   for (const kind of ['inbox', 'work-capture', 'weekly-review']) {
-    // Index the preceding tasks' drafts before taking the weekly snapshot.
-    if (kind === 'weekly-review') {
-      store.open(vault);
-      store.close();
-    }
+    // No desktop reopen or explicit scan between the three CLI jobs.
     const inbox = kind === 'inbox';
     const target = inbox ? [kind] : [kind, project];
     if (!inbox) assert.equal(run(vault, 'dream-configure', ...target, '--apply', project).enabled, true);

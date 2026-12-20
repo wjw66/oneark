@@ -95,7 +95,7 @@ export class IndexDb {
   rebuiltOnOpen = false;
   rebuildReason: string | null = null;
 
-  constructor(dbPath: string, workspaceId: string) {
+  constructor(dbPath: string, workspaceId: string, private readonly options: { existingOnly?: boolean } = {}) {
     this.dbPath = dbPath;
     this.workspaceId = workspaceId;
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -162,6 +162,7 @@ export class IndexDb {
   }
 
   private createFresh(reason: string): void {
+    if (this.options.existingOnly) throw new StorageError('INDEX_NOT_READY', '搜索索引不可用，请在桌面端恢复后重试。');
     removeDbFiles(this.dbPath);
     const now = new Date().toISOString();
     try {

@@ -123,6 +123,11 @@ export class DataDb {
     }
   }
 
+  // Detect commits made by another connection while scanning outside the write lock.
+  changeVersion(): number {
+    return Number(this.db.prepare('PRAGMA data_version').get()?.data_version);
+  }
+
   transaction<T>(action: () => T): T {
     this.ensureOpen();
     if (this.depth) return action();

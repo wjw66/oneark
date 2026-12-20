@@ -97,13 +97,12 @@ export class AssetRepository {
     }>;
     markMissingIds: string[];
     establishBaselineAt: string | null;
-    topLevelDirs: string[];
+    topLevelDirs?: string[];
   }): void {
     this.owner.ensureOpen();
     const now = new Date().toISOString();
 
-    this.db.exec('BEGIN');
-    try {
+    this.owner.transaction(() => {
       const markMissing = this.db.prepare(
         'UPDATE assets SET is_missing = 1, last_seen_at = ? WHERE asset_id = ?',
       );
@@ -172,12 +171,8 @@ export class AssetRepository {
         this.owner.setMetaValue('baseline_established_at', input.establishBaselineAt, now);
       }
 
-      this.owner.setSetting('top_level_dirs', input.topLevelDirs);
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+      if (input.topLevelDirs) this.owner.setSetting('top_level_dirs', input.topLevelDirs);
+    });
   }
 
   saveScanSummary(summary: ScanSummary): void {

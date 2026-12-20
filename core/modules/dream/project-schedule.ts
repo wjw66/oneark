@@ -11,6 +11,7 @@ import { resolveVaultFilePath } from '../../vault/path';
 import { projectReviewSnapshot, projectWeekReview, reviewProjects } from '../goals/project-review';
 import { listReadingReviews } from '../reader/reading-review';
 import { listProjectVerifications } from '../verification/project-verification';
+import { refreshDreamProject } from './project-refresh';
 import { dreamSourceVersion } from './digest-schedule';
 import { parseAgentFrontmatter } from './frontmatter-discovery';
 import { parseSourceOutcomes, prepareReceiptDirectory, saveSourceResult, sourceWaiting, type SourceOutcome } from './source-receipt';
@@ -159,11 +160,20 @@ function weeklyInput(db: DataDb, vault: string, project: string, day: string, no
 export function claimProjectDream(db: DataDb, vault: string, task: ProjectDreamTask, project: string, now = new Date()) {
   projectPath(project);
   const key = settingKey(task, project);
-  return db.transaction(() => {
+  function inspect() {
     const schedule = db.getSetting<ProjectSchedule>(key);
     if (db.getMode() !== 'real' || !schedule?.directory) return { state: 'paused' } as const;
-    existingDirectory(vault, project, schedule.directory);
     if (schedule.batch && Date.parse(schedule.batch.expiresAt) > +now) return { state: 'busy' } as const;
+    existingDirectory(vault, project, schedule.directory);
+    return { state: 'ready', schedule } as const;
+  }
+  const initial = inspect();
+  if (initial.state !== 'ready') return initial;
+  refreshDreamProject(db, vault, project, () => inspect().state === 'ready');
+  return db.transaction(() => {
+    const current = inspect();
+    if (current.state !== 'ready') return current;
+    const { schedule } = current;
     const day = localDay(now);
     const model = task === 'weekly-review' ? weeklyInput(db, vault, project, day, now) : null;
     if (task === 'weekly-review' && !model) return { state: 'empty' } as const;
