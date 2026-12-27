@@ -16,5 +16,5 @@ try {
   if (result.error) throw result.error;
   assert.equal(result.status, 0, `Electron window smoke exited: ${result.signal ?? result.status}`);
 } finally {
-  fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }

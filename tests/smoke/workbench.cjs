@@ -312,8 +312,10 @@ async function verify() {
   assert.equal(store.searchWorkbench('capture-smoke').docs.length, 1);
   assert.equal(store.getDataDb().listTodos()[0].title, 'task-smoke');
   assert.deepEqual(errors, []);
+  localWebServer.closeAllConnections?.();
   localWebServer.close();
   win.destroy();
+  await delay(250);
   console.log('PASS reader, multi-tab links, sandboxed HTML iframe links, isolated webview tabs, quick note, task, navigation, search, reopen');
 }
 app
