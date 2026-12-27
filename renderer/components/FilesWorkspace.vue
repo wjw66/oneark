@@ -2,6 +2,10 @@
 import FavoriteButton from '../modules/favorites/FavoriteButton.vue';
 import type { useFavorites } from '../modules/favorites/useFavorites';
 import ReadingTools from '../modules/reader/ReadingTools.vue';
+import ReaderTabBar from '../modules/reader/ReaderTabBar.vue';
+import WebTabPane from '../modules/reader/WebTabPane.vue';
+import type { ReaderTab, useReaderTabs } from '../modules/reader/useReaderTabs';
+import { isInlineRenderableDoc } from '../modules/files/useDocumentActions';
 import { keepReadingPosition, layout, readingPoint, type ReadingPoint, readingStyle, scrollBehavior, scrollToReadingTarget, useReadingProgress } from '../modules/reader/readingLayout';
 import MarkdownHeader from '../modules/reader/MarkdownHeader.vue';
 import { readingTone } from '../modules/reader/readingTone';
@@ -13,9 +17,11 @@ import type {
   FileTypeCode,
   LocaleCode,
   SearchDocHit,
+  WorkbenchBrief,
   WorkbenchDoc,
 } from '../../contracts';
 import {
+  compareDocsByCreatedTime,
   formatDocTime,
   labelDocContainer,
   labelFileType,
@@ -24,7 +30,7 @@ import {
 } from '../i18n';
 import { ICON_PATHS } from '../icons';
 import { highlightPlainTextToHtml, highlightSafeHtml, parseRichMarkdown } from '../markdown';
-import { findSection, imageSource, readerLink, showMissingImage } from '../modules/reader/readerLinks';
+import { findSection, imageSource, readerLink, resolveVaultTarget, showMissingImage } from '../modules/reader/readerLinks';
 import { handleTechnicalClick } from '../modules/reader/technicalBlocks';
 import { renderMermaidInContainer } from '../mermaid-render';
 import ImageLightbox from './ImageLightbox.vue';
@@ -36,6 +42,9 @@ type SortMode = 'mtime' | 'added' | 'name' | 'unread';
 
 const props = defineProps<{
   favorites?: ReturnType<typeof useFavorites>;
+  readerTabs?: ReturnType<typeof useReaderTabs>;
+  briefs?: WorkbenchBrief[];
+  vaultPath?: string;
   docs: WorkbenchDoc[];
   containers: DirectoryContainer[];
   locale: LocaleCode;
@@ -47,10 +56,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   rescan: [];
   'open-fullscreen': [doc: WorkbenchDoc, highlightTerms: string[], point?: ReadingPoint];
+  'open-fullscreen-tab': [tab: ReaderTab];
   'mark-read-state': [assetId: string, read: boolean];
+  'mark-batch-read': [docs: WorkbenchDoc[]];
   'open-external': [relPath: string];
   'reveal-file': [relPath: string];
-  'open-external-url': [url: string];
+  'open-external-url': [url: string, title?: string];
+  'open-system-url': [url: string];
   notify: [text: string, tone?: 'info' | 'error'];
 }>();
 
@@ -62,7 +74,7 @@ const {selectedFolderPath, selectedDocId, expandedFolders, showArchived, treeCol
 const readFilter = ref<ReadFilter>('all');
 const contentGroup = ref<ContentGroup>('all');
 const timeWindow = ref<TimeWindow>('all');
-const sortMode = ref<SortMode>('mtime');
+const sortMode = ref<SortMode>('added');
 const searchQuery = ref('');
 const searchScope = ref<'folder' | 'vault'>('folder');
 const searchLoading = ref(false);
@@ -155,7 +167,8 @@ async function runScopedSearch(): Promise<void> {
 }
 
 watch(searchQuery, (q) => {
-  if (q.trim() && selectedDocId.value) {
+  if (q.trim() && (selectedDocId.value || inlineReaderVisible.value)) {
+    inlineReaderVisible.value = false;
     selectedDocId.value = null;
   }
 });
@@ -190,18 +203,18 @@ const filteredFolderDocs = computed<WorkbenchDoc[]>(() => {
   );
   const sorted = [...list];
   if (sortMode.value === 'name') {
-    sorted.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN', { numeric: true }));
-  } else if (sortMode.value === 'added') {
-    sorted.sort((a, b) => (b.firstSeenAt || '').localeCompare(a.firstSeenAt || ''));
+    sorted.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN', { numeric: true, sensitivity: 'base' }));
+  } else if (sortMode.value === 'mtime') {
+    sorted.sort((a, b) => b.mtimeMs - a.mtimeMs || compareDocsByCreatedTime(a, b));
   } else if (sortMode.value === 'unread') {
     sorted.sort((a, b) => {
       const aU = a.readStatus === 'unread' ? 0 : 1;
       const bU = b.readStatus === 'unread' ? 0 : 1;
       if (aU !== bU) return aU - bU;
-      return b.mtimeMs - a.mtimeMs;
+      return compareDocsByCreatedTime(a, b);
     });
   } else {
-    sorted.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    sorted.sort(compareDocsByCreatedTime);
   }
   return sorted;
 });
@@ -213,17 +226,28 @@ const hasActiveFilters = computed(
     readFilter.value !== 'all' ||
     contentGroup.value !== 'all' ||
     timeWindow.value !== 'all' ||
-    sortMode.value !== 'mtime',
+    sortMode.value !== 'added',
 );
 
 function resetFilters(): void {
   readFilter.value = 'all';
   contentGroup.value = 'all';
   timeWindow.value = 'all';
-  sortMode.value = 'mtime';
+  sortMode.value = 'added';
+}
+
+function markCurrentScopeAllRead(): void {
+  const unreadInFolder = folderScopedDocs.value.filter((d) => d.readStatus === 'unread');
+  if (unreadInFolder.length > 0) {
+    emit('mark-batch-read', unreadInFolder);
+  }
 }
 
 function selectFolder(folderPath: string, toggleExpand = false): void {
+  if (props.readerTabs && inlineReaderBodyRef.value && inlineReaderVisible.value) {
+    props.readerTabs.saveActiveScroll(inlineReaderBodyRef.value.scrollTop);
+  }
+  inlineReaderVisible.value = false;
   selectedDocId.value = null;
   activeHighlightTerms.value = [];
   listLimit.value = 50;
@@ -256,17 +280,86 @@ function collapseAllFolders(): void {
 }
 
 let readMarkTimer: ReturnType<typeof setTimeout> | null = null;
-
+const inlineReaderVisible = ref(false);
 const pendingFragment = ref<string>();
-function selectDoc(doc: WorkbenchDoc, terms: string[] = [], fragment?: string): void {
-  pendingFragment.value = fragment;
-  selectedDocId.value = doc.assetId;
-  activeHighlightTerms.value = [...terms];
+const pendingScrollTop = ref<number>();
+
+const inlineTabs = computed(() => props.readerTabs?.tabs.value ?? []);
+const inlineWebTabs = computed(() => props.readerTabs?.webTabs.value ?? []);
+const inlineActiveTab = computed(() => props.readerTabs?.activeTab.value ?? null);
+const inlineActiveTabId = computed(() => props.readerTabs?.activeTabId.value ?? null);
+const inlineCanBack = computed(() => props.readerTabs?.canStepBack.value ?? false);
+const inlineCanForward = computed(() => props.readerTabs?.canStepForward.value ?? false);
+const isInlineWebActive = computed(
+  () => inlineReaderVisible.value && inlineActiveTab.value?.kind === 'web',
+);
+const isInlineBriefActive = computed(
+  () => inlineReaderVisible.value && inlineActiveTab.value?.kind === 'brief',
+);
+const activeInlineBrief = computed<WorkbenchBrief | null>(() => {
+  if (!isInlineBriefActive.value || !inlineActiveTab.value?.briefId) return null;
+  return props.briefs?.find((b) => b.briefId === inlineActiveTab.value?.briefId) ?? null;
+});
+const inlineBriefPreviewUrl = computed(() => {
+  if (!activeInlineBrief.value || !window.oneark) return '';
+  return `oneark-preview://brief/${encodeURIComponent(activeInlineBrief.value.briefId)}?m=${activeInlineBrief.value.mtimeMs ?? 0}&inset=112`;
+});
+const isInlineReading = computed(
+  () =>
+    inlineReaderVisible.value &&
+    Boolean(activeDoc.value || isInlineWebActive.value || activeInlineBrief.value),
+);
+
+function syncTreeToDoc(doc: WorkbenchDoc): void {
   const norm = doc.relPath.replaceAll('\\', '/').replace(/^\/+/, '');
   const slashIdx = norm.lastIndexOf('/');
   const dirPath = slashIdx >= 0 ? norm.slice(0, slashIdx) : '__root__';
   selectedFolderPath.value = dirPath;
   expandAncestors(dirPath);
+}
+
+function applyTabToInlineView(tab: ReaderTab | null): void {
+  if (!tab) {
+    inlineReaderVisible.value = false;
+    selectedDocId.value = null;
+    activeHighlightTerms.value = [];
+    return;
+  }
+  inlineReaderVisible.value = true;
+  if (tab.kind === 'document' && tab.docId) {
+    const doc = props.docs.find((d) => d.assetId === tab.docId) ?? null;
+    pendingFragment.value = tab.fragment;
+    pendingScrollTop.value = tab.savedScrollTop;
+    selectedDocId.value = tab.docId;
+    activeHighlightTerms.value = tab.highlightTerms ? [...tab.highlightTerms] : [];
+    if (doc) syncTreeToDoc(doc);
+  } else {
+    selectedDocId.value = null;
+    activeHighlightTerms.value = [];
+  }
+}
+
+function selectDoc(doc: WorkbenchDoc, terms: string[] = [], fragment?: string): void {
+  if (!isInlineRenderableDoc(doc)) {
+    emit('open-external', doc.relPath);
+    emit('notify', tr('reader.openedExternally', { target: doc.relPath }));
+    return;
+  }
+  const currentScrollTop = inlineReaderBodyRef.value?.scrollTop;
+  if (props.readerTabs) {
+    const tab = props.readerTabs.openDocTab(doc, {
+      highlightTerms: terms,
+      fragment,
+      currentScrollTop,
+    });
+    if (fragment !== undefined) delete tab.savedScrollTop;
+  }
+  inlineReaderVisible.value = true;
+  pendingFragment.value = fragment;
+  pendingScrollTop.value = undefined;
+  selectedDocId.value = doc.assetId;
+  activeHighlightTerms.value = [...terms];
+  syncTreeToDoc(doc);
   if (readMarkTimer) clearTimeout(readMarkTimer);
   if (doc.readStatus === 'unread') {
     const id = doc.assetId;
@@ -277,7 +370,69 @@ function selectDoc(doc: WorkbenchDoc, terms: string[] = [], fragment?: string): 
   }
 }
 
+function openInlineWebUrl(rawUrl: string, title?: string): void {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return;
+  if (/^mailto:/i.test(trimmed)) {
+    emit('open-system-url', trimmed);
+    return;
+  }
+  if (props.readerTabs && /^https?:\/\//i.test(trimmed)) {
+    const currentScrollTop = inlineReaderBodyRef.value?.scrollTop;
+    const tab = props.readerTabs.openWebTab(trimmed, { title, currentScrollTop });
+    if (tab) {
+      applyTabToInlineView(tab);
+      return;
+    }
+  }
+  emit('open-external-url', trimmed, title);
+}
+
+function selectInlineTab(tabId: string): void {
+  if (!props.readerTabs) return;
+  const next = props.readerTabs.selectTab(tabId, inlineReaderBodyRef.value?.scrollTop);
+  applyTabToInlineView(next);
+}
+
+function closeInlineTab(tabId: string): void {
+  if (!props.readerTabs) return;
+  const next = props.readerTabs.closeTab(tabId);
+  applyTabToInlineView(next);
+}
+
+function closeOtherInlineTabs(keepTabId: string): void {
+  if (!props.readerTabs) return;
+  const next = props.readerTabs.closeOtherTabs(keepTabId);
+  applyTabToInlineView(next);
+}
+
+function closeAllInlineTabs(): void {
+  props.readerTabs?.closeAllTabs();
+  applyTabToInlineView(null);
+}
+
+function stepInlineTabBack(): void {
+  if (!props.readerTabs) return;
+  const next = props.readerTabs.stepBack(inlineReaderBodyRef.value?.scrollTop);
+  if (next) applyTabToInlineView(next);
+}
+
+function stepInlineTabForward(): void {
+  if (!props.readerTabs) return;
+  const next = props.readerTabs.stepForward(inlineReaderBodyRef.value?.scrollTop);
+  if (next) applyTabToInlineView(next);
+}
+
+function resumeInlineTabs(): void {
+  const cur = props.readerTabs?.activeTab.value ?? inlineTabs.value.at(-1) ?? null;
+  if (cur) applyTabToInlineView(cur);
+}
+
 function backToFolder(): void {
+  if (props.readerTabs && inlineReaderBodyRef.value) {
+    props.readerTabs.saveActiveScroll(inlineReaderBodyRef.value.scrollTop);
+  }
+  inlineReaderVisible.value = false;
   selectedDocId.value = null;
   activeHighlightTerms.value = [];
 }
@@ -346,8 +501,21 @@ function closeImageLightbox(): void {
 
 const parsedMarkdown = computed(() => {
   if (!isMarkdownDoc.value || !activeDoc.value?.body) return null;
-  return parseRichMarkdown(activeDoc.value.body, props.locale, {
-    resolveImageSrc: href => imageSource(props.docs, activeDoc.value, href),
+  const fromDoc = activeDoc.value;
+  return parseRichMarkdown(fromDoc.body, props.locale, {
+    resolveImageSrc: href => imageSource(props.docs, fromDoc, href),
+    resolveLinkStatus: (href, kind) => {
+      const resolved = resolveVaultTarget(
+        props.docs,
+        fromDoc,
+        href,
+        kind === 'wiki' ? 'wiki' : 'any',
+        props.vaultPath,
+      );
+      if (resolved.doc) return 'resolved';
+      if (resolved.folderPath) return 'folder';
+      return 'missing';
+    },
   });
 });
 
@@ -376,6 +544,26 @@ watch(
   { flush: 'post' },
 );
 
+function dispatchInlineVaultLink(link: ReturnType<typeof resolveVaultTarget>): void {
+  if (link.outsideVault) {
+    emit('notify', tr('reader.outsideVaultBlocked', { target: link.raw }), 'error');
+    return;
+  }
+  if (link.doc) {
+    if (link.doc.assetId === activeDoc.value?.assetId) {
+      jumpToFragment(link.fragment ?? '');
+    } else {
+      selectDoc(link.doc, [], link.fragment);
+    }
+    return;
+  }
+  if (link.folderPath) {
+    selectFolder(link.folderPath);
+    return;
+  }
+  emit('notify', tr('reader.linkNotFound', { target: link.raw }), 'error');
+}
+
 async function onInlineProseClick(event: MouseEvent): Promise<void> {
   const target = event.target as HTMLElement | null;
 
@@ -391,12 +579,10 @@ async function onInlineProseClick(event: MouseEvent): Promise<void> {
     return;
   }
 
-  const link = target && activeDoc.value && readerLink(target, props.docs, activeDoc.value);
+  const link = target && activeDoc.value && readerLink(target, props.docs, activeDoc.value, props.vaultPath);
   if (link) {
     event.preventDefault();
-    if (!link.doc) emit('notify', tr('reader.linkNotFound', { target: link.raw }), 'error');
-    else if (link.doc.assetId === activeDoc.value?.assetId) jumpToFragment(link.fragment ?? '');
-    else selectDoc(link.doc, [], link.fragment);
+    dispatchInlineVaultLink(link);
     return;
   }
 
@@ -405,7 +591,12 @@ async function onInlineProseClick(event: MouseEvent): Promise<void> {
     const href = anchor.getAttribute('href')?.trim() ?? '';
     if (/^https?:\/\//i.test(href)) {
       event.preventDefault();
-      emit('open-external-url', href);
+      openInlineWebUrl(href, anchor.textContent?.trim());
+      return;
+    }
+    if (/^mailto:/i.test(href)) {
+      event.preventDefault();
+      emit('open-system-url', href);
       return;
     }
   }
@@ -442,9 +633,14 @@ const { progress: inlineProgress, active: inlineHeading } = useReadingProgress(i
 keepReadingPosition(inlineReaderBodyRef, readingInset);
 
 function openFullReader() {
-  if (!activeDoc.value) return;
-  const point = isMarkdownDoc.value ? readingPoint(inlineReaderBodyRef.value, readingInset()) : undefined;
-  emit('open-fullscreen', activeDoc.value, activeHighlightTerms.value, point);
+  if (activeDoc.value) {
+    const point = isMarkdownDoc.value ? readingPoint(inlineReaderBodyRef.value, readingInset()) : undefined;
+    emit('open-fullscreen', activeDoc.value, activeHighlightTerms.value, point);
+    return;
+  }
+  if (inlineActiveTab.value) {
+    emit('open-fullscreen-tab', inlineActiveTab.value);
+  }
 }
 
 function jumpToFragment(fragment: string) {
@@ -584,7 +780,7 @@ function onReaderScroll(event: Event): void {
 }
 
 function onWindowMessage(event: MessageEvent): void {
-  if (!activeDoc.value || !isHtmlDoc.value) return;
+  if (!isInlineReading.value || (!isHtmlDoc.value && !isInlineBriefActive.value)) return;
   if (!htmlIframeRef.value || event.source !== htmlIframeRef.value.contentWindow) return;
   const data = event.data as {
     type?: string;
@@ -594,6 +790,8 @@ function onWindowMessage(event: MessageEvent): void {
     maxScroll?: number;
     src?: string;
     alt?: string;
+    href?: string;
+    title?: string;
   } | null;
   if (!data) return;
   if (data.type === 'oneark-iframe-header' && typeof data.hidden === 'boolean') {
@@ -621,22 +819,41 @@ function onWindowMessage(event: MessageEvent): void {
   if (data.type === 'oneark-iframe-image' && typeof data.src === 'string') {
     const src = data.src.trim();
     if (/^(https?:\/\/|data:image\/|oneark-preview:\/\/)/i.test(src)) {
-      openImageLightbox(src, typeof data.alt === 'string' ? data.alt : activeDoc.value.title);
+      openImageLightbox(src, typeof data.alt === 'string' ? data.alt : activeDoc.value?.title || activeInlineBrief.value?.title || '');
     }
+    return;
+  }
+  if (data.type === 'oneark-iframe-link' && typeof data.href === 'string') {
+    const rawHref = data.href.trim();
+    if (!rawHref) return;
+    if (/^https?:\/\//i.test(rawHref)) {
+      openInlineWebUrl(rawHref, typeof data.title === 'string' ? data.title : undefined);
+      return;
+    }
+    if (/^mailto:/i.test(rawHref)) {
+      emit('open-system-url', rawHref);
+      return;
+    }
+    const fromRelPath = activeDoc.value?.relPath ?? activeInlineBrief.value?.relPath ?? '';
+    const resolved = resolveVaultTarget(props.docs, { relPath: fromRelPath }, rawHref, 'any', props.vaultPath);
+    dispatchInlineVaultLink(resolved);
   }
 }
 
 watch(
-  () => [selectedDocId.value, htmlPreviewUrl.value, selectedFolderPath.value],
-  () => {
+  () => [selectedDocId.value, inlineActiveTabId.value, htmlPreviewUrl.value, selectedFolderPath.value],
+  ([nextDocId], [prevDocId]) => {
     resetReaderHeader();
-    iframeLoading.value = Boolean(isHtmlDoc.value && htmlPreviewUrl.value);
+    iframeLoading.value = Boolean(
+      (isHtmlDoc.value && htmlPreviewUrl.value) ||
+      (isInlineBriefActive.value && inlineBriefPreviewUrl.value),
+    );
     void nextTick(() => {
       measureChrome();
-      if (inlineReaderBodyRef.value) {
+      if (inlineReaderBodyRef.value && nextDocId !== prevDocId && pendingScrollTop.value === undefined) {
         inlineReaderBodyRef.value.scrollTop = 0;
       }
-      if (browserScrollRef.value) {
+      if (browserScrollRef.value && !isInlineReading.value) {
         browserScrollRef.value.scrollTop = 0;
       }
     });
@@ -648,7 +865,10 @@ watch([selectedDocId, () => activeDoc.value?.body, activeHighlightTerms], async 
   await nextTick();
   const el = inlineReaderBodyRef.value;
   if (!el || id !== selectedDocId.value || body !== activeDoc.value?.body) return;
-  if (pendingFragment.value !== undefined) {
+  if (pendingScrollTop.value !== undefined) {
+    el.scrollTop = pendingScrollTop.value;
+    pendingScrollTop.value = undefined;
+  } else if (pendingFragment.value !== undefined) {
     jumpToFragment(pendingFragment.value);
     pendingFragment.value = undefined;
   } else if (activeHighlightTerms.value.length) {
@@ -851,7 +1071,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
         'chrome-hidden': readerHeaderHidden,
         'manual-chrome-hidden': manualChromeHidden,
         'chrome-scrolled': chromeScrolled,
-        'is-reading': Boolean(activeDoc),
+        'is-reading': isInlineReading,
       }"
       :style="{ '--chrome-h': `${chromeHeight}px` }"
     >
@@ -878,10 +1098,25 @@ function folderSubPath(doc: WorkbenchDoc): string {
         :inert="readerHeaderHidden"
         :class="{
           'is-hidden': readerHeaderHidden,
-          'is-reader': Boolean(activeDoc),
+          'is-reader': isInlineReading,
           'is-scrolled': chromeScrolled,
         }"
       >
+        <ReaderTabBar
+          v-if="isInlineReading && inlineTabs.length > 0"
+          compact
+          :tabs="inlineTabs"
+          :active-tab-id="inlineActiveTabId"
+          :can-step-back="inlineCanBack"
+          :can-step-forward="inlineCanForward"
+          :locale="locale"
+          @select="selectInlineTab"
+          @close="closeInlineTab"
+          @close-others="closeOtherInlineTabs"
+          @close-all="closeAllInlineTabs"
+          @back="stepInlineTabBack"
+          @forward="stepInlineTabForward"
+        />
         <!-- 顶栏：目录树切换 + 面包屑 + 页内 FTS5 搜索 + 手动收起头部 -->
         <div class="files-topbar">
           <div class="files-crumb-wrap">
@@ -951,22 +1186,23 @@ function folderSubPath(doc: WorkbenchDoc): string {
         </div>
 
         <!-- 阅读态附加头部：文档元信息与操作按钮 -->
-        <div v-if="activeDoc" class="files-reader-bar">
+        <div v-if="isInlineReading" class="files-reader-bar">
           <button type="button" class="btn" @click="backToFolder">
             ← {{ tr('files.backToFolder') }}
           </button>
           <div class="files-reader-meta">
-            <b>{{ activeDoc.title }}</b>
-            <small>{{ activeDoc.relPath }}</small>
+            <b>{{ activeDoc?.title || activeInlineBrief?.title || inlineActiveTab?.title || '' }}</b>
+            <small>{{ activeDoc?.relPath || activeInlineBrief?.relPath || inlineActiveTab?.url || '' }}</small>
           </div>
           <div class="files-reader-actions">
-            <ReadingTools v-if="isMarkdownDoc" :key="activeDoc.assetId" inline :locale="locale"
+            <ReadingTools v-if="activeDoc && isMarkdownDoc" :key="activeDoc.assetId" inline :locale="locale"
               :headings="parsedMarkdown?.headings ?? []" :active="inlineHeading" @jump="jumpInline" />
-            <FavoriteButton v-if="props.favorites" :doc="activeDoc" :model="props.favorites" :locale="locale" />
-            <button type="button" class="btn" @click="copyRelPath(activeDoc.relPath)">
+            <FavoriteButton v-if="activeDoc && props.favorites" :doc="activeDoc" :model="props.favorites" :locale="locale" />
+            <button v-if="activeDoc" type="button" class="btn" @click="copyRelPath(activeDoc.relPath)">
               {{ tr('files.copyPath') }}
             </button>
             <button
+              v-if="activeDoc"
               type="button"
               class="btn"
               @click="emit('mark-read-state', activeDoc.assetId, activeDoc.readStatus !== 'read')"
@@ -974,7 +1210,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
               {{ activeDoc.readStatus === 'read' ? tr('btn.markUnread') : tr('btn.markRead') }}
             </button>
             <button
-              v-if="!isDemo"
+              v-if="activeDoc && !isDemo"
               type="button"
               class="btn"
               @click="emit('open-external', activeDoc.relPath)"
@@ -982,7 +1218,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
               {{ tr('btn.openExternal') }}
             </button>
             <button
-              v-if="!isDemo"
+              v-if="activeDoc && !isDemo"
               type="button"
               class="btn"
               @click="emit('reveal-file', activeDoc.relPath)"
@@ -1001,6 +1237,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
 
         <!-- 浏览态附加头部：筛选与排序条 -->
         <div v-else class="files-filter-bar">
+          <div class="flex" style="gap: 8px; flex-wrap: wrap">
           <div class="seg-pills" role="tablist">
             <button
               type="button"
@@ -1021,6 +1258,23 @@ function folderSubPath(doc: WorkbenchDoc): string {
               @click="readFilter = 'read'"
             >{{ tr('read.read') }}</button>
           </div>
+          <button
+            v-if="folderUnreadCount > 0"
+            type="button"
+            class="mark-all-read-btn"
+            @click="markCurrentScopeAllRead"
+          >
+            ✓ {{ tr('files.markAllRead') }}
+          </button>
+          <button
+            v-if="inlineTabs.length > 0"
+            type="button"
+            class="resume-tabs-pill"
+            @click="resumeInlineTabs"
+          >
+            {{ tr('reader.resumeTabs', { n: inlineTabs.length }) }} →
+          </button>
+          </div>
 
           <div class="files-filter-selects">
             <select v-model="contentGroup" class="filter-select" :class="{ active: contentGroup !== 'all' }">
@@ -1038,9 +1292,9 @@ function folderSubPath(doc: WorkbenchDoc): string {
               <option value="30d">{{ tr('timeFilter.30d') }}</option>
             </select>
 
-            <select v-model="sortMode" class="filter-select" :class="{ active: sortMode !== 'mtime' }">
-              <option value="mtime">{{ tr('files.sortMtime') }}</option>
+            <select v-model="sortMode" class="filter-select" :class="{ active: sortMode !== 'added' }">
               <option value="added">{{ tr('files.sortAdded') }}</option>
+              <option value="mtime">{{ tr('files.sortMtime') }}</option>
               <option value="name">{{ tr('files.sortName') }}</option>
               <option value="unread">{{ tr('files.sortUnread') }}</option>
             </select>
@@ -1057,9 +1311,36 @@ function folderSubPath(doc: WorkbenchDoc): string {
         </div>
       </div>
 
-      <!-- 模式 B：原地阅读器（100% 占满右侧高度，头部滑动隐藏时零 iframe 重排） -->
-      <div v-if="activeDoc" class="files-inline-reader">
-        <div v-if="isHtmlDoc && htmlPreviewUrl" class="files-frame-container">
+      <!-- 模式 B：原地多标签阅读器（100% 占满右侧高度，支持多文档与内置网页标签即时切换） -->
+      <div v-if="isInlineReading || inlineWebTabs.length > 0" v-show="isInlineReading" class="files-inline-reader">
+        <template v-if="inlineWebTabs.length > 0">
+          <WebTabPane
+            v-for="wTab in inlineWebTabs"
+            :key="wTab.tabId"
+            :tab="wTab"
+            :active="isInlineWebActive && inlineActiveTabId === wTab.tabId"
+            :locale="locale"
+            :favorites="props.favorites"
+            @update-meta="(id, patch) => props.readerTabs?.updateWebTabMeta(id, patch)"
+            @open-system-browser="(url) => emit('open-system-url', url)"
+            @notify="(msg, tone) => emit('notify', msg, tone)"
+          />
+        </template>
+
+        <div v-if="isInlineBriefActive && inlineBriefPreviewUrl" class="files-frame-container">
+          <div v-if="iframeLoading" class="files-iframe-loading" aria-hidden="true"></div>
+          <iframe
+            ref="htmlIframeRef"
+            class="files-inline-frame"
+            :class="{ 'is-loading': iframeLoading }"
+            :src="inlineBriefPreviewUrl"
+            sandbox="allow-scripts"
+            :title="activeInlineBrief?.title"
+            @load="onHtmlIframeLoad"
+          ></iframe>
+        </div>
+
+        <div v-else-if="activeDoc && isHtmlDoc && htmlPreviewUrl" class="files-frame-container">
           <div v-if="iframeLoading" class="files-iframe-loading" aria-hidden="true"></div>
           <iframe
             ref="htmlIframeRef"
@@ -1072,7 +1353,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
           ></iframe>
         </div>
 
-        <div v-else-if="isPdfDoc && mediaPreviewUrl" class="files-frame-container is-pdf">
+        <div v-else-if="activeDoc && isPdfDoc && mediaPreviewUrl" class="files-frame-container is-pdf">
           <iframe
             class="files-inline-frame"
             :src="mediaPreviewUrl"
@@ -1080,7 +1361,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
           ></iframe>
         </div>
 
-        <div v-else-if="isImageDoc && mediaPreviewUrl" class="files-image-container" @scroll.passive="onReaderScroll">
+        <div v-else-if="activeDoc && isImageDoc && mediaPreviewUrl" class="files-image-container" @scroll.passive="onReaderScroll">
           <img
             :src="mediaPreviewUrl"
             :alt="activeDoc.title"
@@ -1090,7 +1371,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
           />
         </div>
 
-        <div v-else ref="inlineReaderBodyRef" class="files-prose-scroll" @scroll.passive="onReaderScroll">
+        <div v-else-if="activeDoc && !isInlineWebActive" ref="inlineReaderBodyRef" class="files-prose-scroll" @scroll.passive="onReaderScroll">
           <article class="files-prose-card" :class="{ wide: isMarkdownDoc && layout.wide }"
             :style="isMarkdownDoc ? readingStyle : undefined">
             <MarkdownHeader v-if="isMarkdownDoc" :doc="activeDoc" :parsed="parsedMarkdown" :locale="locale" />
@@ -1109,7 +1390,12 @@ function folderSubPath(doc: WorkbenchDoc): string {
               @error.capture="showMissingImage"
               v-html="renderedMarkdownHtml"
             ></div>
-            <pre v-else-if="renderedPlainHtml" class="files-plain-body" v-html="renderedPlainHtml"></pre>
+            <pre
+              v-else-if="renderedPlainHtml"
+              class="files-plain-body"
+              @click="onInlineProseClick"
+              v-html="renderedPlainHtml"
+            ></pre>
             <p v-else-if="activeDoc.bodyPending" class="empty">
               {{ locale === 'en-US' ? 'Loading content…' : '正在加载文档内容…' }}
             </p>
@@ -1122,7 +1408,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
       </div>
 
       <!-- 模式 A：目录文件浏览器 & 页内全文搜索结果 -->
-      <div v-else ref="browserScrollRef" class="files-browser-scroll" @scroll.passive="onReaderScroll">
+      <div v-if="!isInlineReading" ref="browserScrollRef" class="files-browser-scroll" @scroll.passive="onReaderScroll">
         <!-- 子目录快捷卡片（浏览目录且非搜索、非手动全收起时显示；向下滚动自然滚走） -->
         <div
           v-if="!manualChromeHidden && !isSearching && (activeFolderNode ? activeFolderNode.children.length : visibleRootNodes.length)"

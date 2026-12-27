@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import FavoriteButton from '../favorites/FavoriteButton.vue';
-import { nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import ReadingOutline from './ReadingOutline.vue';
 import ReadingTools from './ReadingTools.vue';
+import ReaderTabBar from './ReaderTabBar.vue';
+import WebTabPane from './WebTabPane.vue';
 import { layout, readingStyle } from './readingLayout';
 import MarkdownHeader from './MarkdownHeader.vue';
 import { showMissingImage } from './readerLinks';
@@ -14,7 +16,12 @@ import { ICON_PATHS } from '../../icons';
 
 import type { useWorkbench } from '../../app/useWorkbench';
 const props = defineProps<{model:ReturnType<typeof useWorkbench>['focusView']}>();
-const {workspace, openSettings, currentPage, externalChangeNotice, readerTocOpen, readerScrollProgress, activeHeadingId, showBackToTop, locale, isDemo, containers, docs, reviews, briefs, artifacts, goalOverview, refreshGoals, selectGoal, isReadOnlyVault, todos, tr, briefPreviewUrl, currentDoc, isHtmlDoc, isPdfDoc, isImageDoc, isFullFrameReader, isImmersiveReading, focusChromeHidden, focusManualHidden, focusChromeScrolled, focusChromeHeight, collapseFocusChromeManually, revealFocusChrome, onFocusIframeLoad, htmlPreviewUrl, mediaPreviewUrl, isMarkdownDoc, openReaderImageLightbox, parsedMarkdownDoc, readerHeadings, showReaderToc, renderedPlainState, renderedMarkdown, readerHitCount, currentBrief, onWorkspaceScroll, scrollToHeading, scrollReaderToTop, onReaderProseClick, docToneClass, artifactToneClass, docMeta, reviewIcon, openPage, popPage, clearReaderHighlight, openDoc, openDocById, openDocExternally, revealDocInFinder, setDocReadState, reloadCurrentReaderDoc, openModal, openExternalUrl, TIME_RANGE_CODES, ALL_FILES_BATCH, activeContainerCode, activeTimeRange, activeFileType, pageFileLimit, availableFileTypes, hasActiveFileFilter, resetFileFilters, pageFileList, visiblePageFiles, handleOpenBriefExternal} = props.model;
+const {workspace, openSettings, currentPage, externalChangeNotice, readerTocOpen, readerScrollProgress, activeHeadingId, showBackToTop, locale, isDemo, containers, docs, reviews, briefs, artifacts, goalOverview, refreshGoals, selectGoal, isReadOnlyVault, todos, tr, briefPreviewUrl, currentDoc, isHtmlDoc, isPdfDoc, isImageDoc, isFullFrameReader, isImmersiveReading, focusChromeHidden, focusManualHidden, focusChromeScrolled, focusChromeHeight, collapseFocusChromeManually, revealFocusChrome, onFocusIframeLoad, htmlPreviewUrl, mediaPreviewUrl, isMarkdownDoc, openReaderImageLightbox, parsedMarkdownDoc, readerHeadings, showReaderToc, renderedPlainState, renderedMarkdown, readerHitCount, currentBrief, onWorkspaceScroll, scrollToHeading, scrollReaderToTop, onReaderProseClick, docToneClass, artifactToneClass, docMeta, reviewIcon, openPage, popPage, clearReaderHighlight, openDoc, openDocById, openDocExternally, revealDocInFinder, setDocReadState, reloadCurrentReaderDoc, openModal, openExternalUrl, openSystemExternalUrl, readerTabs, selectFocusTab, closeFocusTab, closeOtherFocusTabs, closeAllFocusTabs, stepFocusTabBack, stepFocusTabForward, TIME_RANGE_CODES, ALL_FILES_BATCH, activeContainerCode, activeTimeRange, activeFileType, pageFileLimit, availableFileTypes, hasActiveFileFilter, resetFileFilters, pageFileList, visiblePageFiles, handleOpenBriefExternal} = props.model;
+const focusTabs = computed(() => readerTabs?.tabs.value ?? []);
+const focusWebTabs = computed(() => readerTabs?.webTabs.value ?? []);
+const focusActiveTabId = computed(() => readerTabs?.activeTabId.value ?? null);
+const focusCanBack = computed(() => readerTabs?.canStepBack.value ?? false);
+const focusCanForward = computed(() => readerTabs?.canStepForward.value ?? false);
 const outlineExpanded = ref<string[]>([]);
 watch(() => currentDoc.value?.assetId, () => {
   outlineExpanded.value = [];
@@ -47,7 +54,7 @@ async function showHeader() {
       :data-immersive="isImmersiveReading ? '1' : undefined"
       :class="{
         reader: currentPage.kind === 'document' && !isFullFrameReader,
-        'html-reader': (currentPage.kind === 'document' && isFullFrameReader) || currentPage.kind === 'brief',
+        'html-reader': (currentPage.kind === 'document' && isFullFrameReader) || currentPage.kind === 'brief' || currentPage.kind === 'web',
         'focus-chrome-hidden': isImmersiveReading && focusChromeHidden,
         'focus-manual-hidden': isImmersiveReading && focusManualHidden,
       }"
@@ -77,6 +84,20 @@ async function showHeader() {
             : 'workspace-chrome-static'
         "
       >
+        <ReaderTabBar
+          v-if="isImmersiveReading && focusTabs.length > 0"
+          :tabs="focusTabs"
+          :active-tab-id="focusActiveTabId"
+          :can-step-back="focusCanBack"
+          :can-step-forward="focusCanForward"
+          :locale="locale"
+          @select="selectFocusTab"
+          @close="closeFocusTab"
+          @close-others="closeOtherFocusTabs"
+          @close-all="closeAllFocusTabs"
+          @back="stepFocusTabBack"
+          @forward="stepFocusTabForward"
+        />
         <div class="workspace-bar">
         <button type="button" class="tiny" :aria-label="locale === 'en-US' ? 'Back' : '返回'" @click="popPage">
           <i aria-hidden="true" class="back-arrow">
@@ -86,6 +107,8 @@ async function showHeader() {
 
         <span v-if="currentPage.kind === 'document' && isMarkdownDoc && currentDoc"
           class="md-path" :title="currentDoc.relPath">{{ currentDoc.relPath }}</span>
+        <span v-else-if="currentPage.kind === 'web'"
+          class="md-path" :title="currentPage.webUrl">{{ currentPage.webTitle || currentPage.webUrl }}</span>
         <div class="flex workspace-actions">
           <span v-if="currentPage.kind === 'document' && readerHitCount > 0" class="reader-hit-pill">
             {{ tr('reader.hitCount', { n: readerHitCount }) }}
@@ -293,7 +316,12 @@ async function showHeader() {
           <p v-else-if="isMarkdownDoc" class="empty">
             {{ locale === 'en-US' ? 'No body text available' : '暂无可显示的正文' }}
           </p>
-          <article v-else-if="renderedPlainState.html" v-html="renderedPlainState.html"></article>
+          <article
+            v-else-if="renderedPlainState.html"
+            class="reader-plain-body"
+            @click="onReaderProseClick"
+            v-html="renderedPlainState.html"
+          ></article>
           <p v-else class="empty">
             {{ locale === 'en-US' ? 'Binary or large file preview not rendered inline. Use "Open Externally" above.' : '该文件为非纯文本或大体积原件，请点击右上角「外部应用打开」查看。' }}
           </p>
@@ -324,6 +352,21 @@ async function showHeader() {
           @load="onFocusIframeLoad"
         ></iframe>
       </div>
+
+      <!-- 内置多标签网页阅读视图（进程与会话沙箱隔离，v-show 保活不丢页面滚动） -->
+      <template v-if="focusWebTabs.length > 0">
+        <WebTabPane
+          v-for="wTab in focusWebTabs"
+          :key="wTab.tabId"
+          :tab="wTab"
+          :active="currentPage.kind === 'web' && focusActiveTabId === wTab.tabId"
+          :locale="locale"
+          :favorites="props.model.favorites"
+          @update-meta="(id, patch) => readerTabs?.updateWebTabMeta(id, patch)"
+          @open-system-browser="(url) => (openSystemExternalUrl ?? openExternalUrl)(url)"
+          @notify="(msg, tone) => props.model.showNotice?.(msg, { tone })"
+        />
+      </template>
 
       <!-- 历史晨报 -->
       <div v-else-if="currentPage.kind === 'history'" class="workspace-body">

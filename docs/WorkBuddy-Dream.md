@@ -7,9 +7,10 @@
 ## 本人准备
 
 1. 运行 OneArk 构建，得到 `dist/cli/index.js`。首验时用 OneArk 打开并扫描脱敏测试库。提示词中的 `<CLI>` 是编译后 CLI 的绝对路径，`<VAULT>` 是库的绝对路径，`<PROJECT>` 和 `<OUTPUT_DIR>` 都用库内相对路径，例如 `03-projects/示例项目` 和 `03-projects/示例项目/复盘`。产物目录需在该项目下且已存在。日常可通过 `dream-status inbox` 或 `dream-status work-capture "<PROJECT>"` 只读查看任务状态。
-2. 在「随手记 → 知识库循环 → 定时归纳交接」启用随手记领取。旧版若未移动入口，从「AI 工作成果」进入知识库循环。两条项目任务由本人分别配置；省略产物目录表示暂停该项。初次只启用一个脱敏项目。
+2. 在「随手记 → 知识库循环 → 定时归纳交接」启用随手记领取（或直接用 CLI 运行 `dream-configure inbox --apply` 一键开启）。两条项目任务由本人分别配置；省略产物目录表示暂停该项。初次只启用一个脱敏项目。
 
 ```text
+node "<CLI>" "<VAULT>" dream-configure inbox --apply
 node "<CLI>" "<VAULT>" dream-configure work-capture "<PROJECT>" --apply "<OUTPUT_DIR>"
 node "<CLI>" "<VAULT>" dream-configure weekly-review "<PROJECT>" --apply "<OUTPUT_DIR>"
 ```

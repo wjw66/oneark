@@ -15,9 +15,92 @@ export interface ScannedFile {
   fileTypeCode: FileTypeCode;
   sizeBytes: number;
   mtimeMs: number;
+  createdAtMs?: number;
   fsIno: string;
   fingerprint: string;
   body: string;
+}
+
+const MIN_PLAUSIBLE_TS = Date.UTC(1995, 0, 1);
+
+function parsePlausibleDateMs(raw: string, fallbackTimeOfDayMs?: number): number | null {
+  const cleaned = raw.trim().replace(/^['"]|['"]$/g, '').trim();
+  if (!cleaned) return null;
+  const dateOnly = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(cleaned);
+  if (dateOnly) {
+    const year = Number(dateOnly[1]);
+    const month = Number(dateOnly[2]);
+    const day = Number(dateOnly[3]);
+    if (year < 1995 || year > 2099 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    if (fallbackTimeOfDayMs && Number.isFinite(fallbackTimeOfDayMs)) {
+      const fb = new Date(fallbackTimeOfDayMs);
+      if (fb.getFullYear() === year && fb.getMonth() + 1 === month && fb.getDate() === day) {
+        return fallbackTimeOfDayMs;
+      }
+    }
+    const dt = new Date(year, month - 1, day, 8, 0, 0, 0);
+    if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) return null;
+    const ms = dt.getTime();
+    return ms >= MIN_PLAUSIBLE_TS && ms <= Date.now() + 7 * 86_400_000 ? ms : null;
+  }
+  const parsed = Date.parse(cleaned);
+  if (!Number.isFinite(parsed)) return null;
+  if (parsed < MIN_PLAUSIBLE_TS || parsed > Date.now() + 7 * 86_400_000) return null;
+  return parsed;
+}
+
+export function resolveFileCreatedTimeMs(params: {
+  fileName: string;
+  fileTypeCode: FileTypeCode;
+  body: string;
+  birthtimeMs: number;
+  mtimeMs: number;
+}): number {
+  const { fileName, fileTypeCode, body, birthtimeMs, mtimeMs } = params;
+  const validBirth =
+    Number.isFinite(birthtimeMs) && birthtimeMs >= MIN_PLAUSIBLE_TS ? birthtimeMs : mtimeMs;
+  const physicalEarliest = Math.min(validBirth, mtimeMs);
+
+  // 1. Explicit frontmatter created/date (Markdown) or meta date (HTML)
+  if (body) {
+    if (fileTypeCode === 'md' || fileTypeCode === 'note') {
+      const fm = /^---[ \t]*\r?\n([\s\S]{1,4000}?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(body);
+      if (fm) {
+        const keyMatch =
+          /^[ \t]*(?:created|created_at|createdAt|date|创建时间|创建日期|日期)[ \t]*:[ \t]*(.+)$/im.exec(
+            fm[1],
+          );
+        if (keyMatch) {
+          const ms = parsePlausibleDateMs(keyMatch[1], physicalEarliest);
+          if (ms !== null) return ms;
+        }
+      }
+    } else if (fileTypeCode === 'html') {
+      const metaMatch =
+        /<meta\b[^>]*name=["'](?:oneark:date|date|dc\.date)["'][^>]*content=["']([^"']+)["']/i.exec(
+          body.slice(0, 8192),
+        ) ??
+        /<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["'](?:oneark:date|date|dc\.date)["']/i.exec(
+          body.slice(0, 8192),
+        );
+      if (metaMatch) {
+        const ms = parsePlausibleDateMs(metaMatch[1], physicalEarliest);
+        if (ms !== null) return ms;
+      }
+    }
+  }
+
+  // 2. Explicit YYYY-MM-DD in filename (e.g. 2025-08-12-笔记.md or AI日报-2026-12-14.html)
+  const nameDate = /(?:^|[^\d])((?:199\d|20\d{2})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))(?:[^\d]|$)/.exec(
+    fileName,
+  );
+  if (nameDate) {
+    const ms = parsePlausibleDateMs(nameDate[1], physicalEarliest);
+    if (ms !== null) return ms;
+  }
+
+  // 3. Earliest plausible filesystem timestamp (resists copy/export mtime bumps)
+  return Math.round(physicalEarliest);
 }
 
 export function extractSearchableText(fileTypeCode: FileTypeCode, rawBody: string): string {
@@ -102,7 +185,13 @@ function deriveTitle(fileName: string, ext: string): string {
   return stem || fileName;
 }
 
-export type ScanCache = Map<string, Pick<ScannedFile, 'sizeBytes' | 'mtimeMs' | 'fsIno' | 'fingerprint'> & { lastSeenAt?: string }>;
+export type ScanCache = Map<
+  string,
+  Pick<ScannedFile, 'sizeBytes' | 'mtimeMs' | 'fsIno' | 'fingerprint'> & {
+    lastSeenAt?: string;
+    firstSeenAt?: string;
+  }
+>;
 export interface KnownFiles {
   touched: string[];
   topDirs: string[];
@@ -276,6 +365,19 @@ export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?
           : computeFileFingerprint(realPath, stat.size);
       const slashIdx = relPath.indexOf('/');
       const topDir = slashIdx >= 0 ? relPath.slice(0, slashIdx) : '';
+      let createdAtMs = resolveFileCreatedTimeMs({
+        fileName,
+        fileTypeCode,
+        body,
+        birthtimeMs: stat.birthtimeMs,
+        mtimeMs: stat.mtimeMs,
+      });
+      if (cached && prior?.firstSeenAt) {
+        const priorFirstMs = Date.parse(prior.firstSeenAt);
+        if (Number.isFinite(priorFirstMs) && priorFirstMs >= MIN_PLAUSIBLE_TS && priorFirstMs < createdAtMs) {
+          createdAtMs = priorFirstMs;
+        }
+      }
 
       totalPhysicalFiles += 1;
       files.push({
@@ -285,6 +387,7 @@ export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?
         fileTypeCode,
         sizeBytes: stat.size,
         mtimeMs: stat.mtimeMs,
+        createdAtMs,
         fsIno: typeof stat.ino === 'bigint' || typeof stat.ino === 'number' ? String(stat.ino) : '',
         fingerprint,
         body,

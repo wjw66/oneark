@@ -19,6 +19,49 @@ export interface SyncVaultOutput {
   changes: VaultChangeEvent;
 }
 
+export const BATCH_IMPORT_QUIET_THRESHOLD = 5;
+
+function resolveCalibratedFirstSeenIso(
+  file: ScannedFile,
+  prevFirstSeenAt?: string,
+  incremental?: boolean,
+): string {
+  const rawCreated = file.createdAtMs ?? file.mtimeMs;
+  const safeMs = Number.isFinite(rawCreated) && rawCreated > 0 ? Math.round(rawCreated) : Date.now();
+  const calibratedIso = new Date(safeMs).toISOString();
+  if (!prevFirstSeenAt) return calibratedIso;
+  if (!incremental) return calibratedIso;
+  const prevMs = Date.parse(prevFirstSeenAt);
+  if (!Number.isFinite(prevMs) || safeMs < prevMs - 1000) {
+    return calibratedIso;
+  }
+  return prevFirstSeenAt;
+}
+
+function isFreshTodayAgentOutput(
+  body: string,
+  fileTypeCode: ScannedFile['fileTypeCode'],
+  createdIso: string,
+  nowIso: string,
+): boolean {
+  if (!body) return false;
+  const nowMs = Date.parse(nowIso) || Date.now();
+  const docMs = Date.parse(createdIso) || 0;
+  if (nowMs - docMs > 36 * 3_600_000) return false;
+  if (fileTypeCode === 'md' || fileTypeCode === 'note') {
+    const head = body.slice(0, 2048);
+    return /^---[\s\S]*?\bgeneratedBy[ \t]*:[ \t]*agent\b[\s\S]*?---/im.test(head);
+  }
+  if (fileTypeCode === 'html') {
+    const head = body.slice(0, 4096);
+    return (
+      /name=["']oneark:type["'][^>]*content=["'](?:morning-brief|brief|daily-brief)["']/i.test(head) ||
+      /content=["'](?:morning-brief|brief|daily-brief)["'][^>]*name=["']oneark:type["']/i.test(head)
+    );
+  }
+  return false;
+}
+
 // The caller must supply matching scopes for stored and scanned files. Only
 // absent paths within that scope participate in rename/missing detection.
 export function planDiskChanges(
@@ -106,7 +149,7 @@ export function planDiskChanges(
         fsIno: file.fsIno,
         fingerprint: file.fingerprint,
         body: file.body,
-        firstSeenAt: existing.firstSeenAt,
+        firstSeenAt: resolveCalibratedFirstSeenIso(file, existing.firstSeenAt, incremental),
         lastSeenAt: now,
       });
       continue;
@@ -140,7 +183,7 @@ export function planDiskChanges(
         fsIno: file.fsIno,
         fingerprint: file.fingerprint,
         body: file.body,
-        firstSeenAt: prev.firstSeenAt,
+        firstSeenAt: resolveCalibratedFirstSeenIso(file, prev.firstSeenAt, incremental),
         lastSeenAt: now,
       });
       continue;
@@ -171,7 +214,7 @@ export function planDiskChanges(
         fsIno: file.fsIno,
         fingerprint: file.fingerprint,
         body: file.body,
-        firstSeenAt: prev.firstSeenAt,
+        firstSeenAt: resolveCalibratedFirstSeenIso(file, prev.firstSeenAt, incremental),
         lastSeenAt: now,
       });
       continue;
@@ -194,10 +237,22 @@ export function planDiskChanges(
       fsIno: file.fsIno,
       fingerprint: file.fingerprint,
       body: file.body,
-      firstSeenAt: now,
+      firstSeenAt: resolveCalibratedFirstSeenIso(file),
       lastSeenAt: now,
       initialReadStatus: isBaselineScan ? 'unknown' : 'unread',
     });
+  }
+
+  // Batch import auto-quiet: importing > 5 files at once defaults historical/imported docs to 'unknown' (no unread flood).
+  if (!isBaselineScan && newlyDiscovered > BATCH_IMPORT_QUIET_THRESHOLD) {
+    for (const item of upserts) {
+      if (
+        item.initialReadStatus === 'unread' &&
+        !isFreshTodayAgentOutput(item.body, item.fileTypeCode, item.firstSeenAt, now)
+      ) {
+        item.initialReadStatus = 'unknown';
+      }
+    }
   }
 
   const toMarkMissing = missingCandidates.filter((c) => !migratedIds.has(c.assetId)).map((c) => c.assetId);

@@ -267,3 +267,72 @@ test('getDocHtmlPreview serves only HTML assets inside the vault and rejects non
     fs.rmSync(vault, { recursive: true, force: true });
   }
 });
+
+test('batch import (>5 files) defaults imported docs to quiet while exempting fresh Agent reports; true creation time resists import order; setDocsReadBatch supports mark-all-read and undo', () => {
+  const vault = makeTempDir('oneark-batch-import-');
+  const store = new WorkspaceStore();
+  try {
+    // 1. Open vault with 1 seed file so baseline is already established (simulating post-setup vault)
+    writeFile(vault, '01-personal/profile.md', '# 画像\n初始档案');
+    store.open(vault, { mode: 'real' });
+
+    // 2. Import a newer 2026-11 note FIRST (small drop <= 5 -> marked unread)
+    writeFile(vault, '02-areas/2026-11-20-新近研究.md', '# 新近研究\n先导入的新文档');
+    const firstImport = store.rescanVault();
+    assert.equal(firstImport.summary.newlyDiscovered, 1);
+    const newerDoc = firstImport.snapshot.docs.find((d) => d.relPath === '02-areas/2026-11-20-新近研究.md');
+    assert.equal(newerDoc?.readStatus, 'unread');
+
+    // 3. Batch-import 7 older historical files + 1 fresh today Agent report LATER (> 5 threshold)
+    writeFile(vault, '02-areas/late-imported-2024.md', '---\ndate: 2024-05-01\n---\n# 后导入的2024旧文');
+    for (let i = 1; i <= 6; i += 1) {
+      writeFile(vault, `02-areas/course/0${i}-章节.md`, `---\ncreated: 2025-02-0${i}\n---\n# 章节 ${i}`);
+    }
+    const todayIso = new Date().toISOString().slice(0, 10);
+    writeFile(
+      vault,
+      `03-projects/demo/${todayIso}-AI阶段总结.md`,
+      `---\ntitle: AI阶段总结\ndate: ${todayIso}\ngeneratedBy: agent\n---\n# 今日AI新产出`,
+    );
+
+    const bulkImport = store.rescanVault();
+    assert.equal(bulkImport.summary.newlyDiscovered, 8);
+
+    const lateOldDoc = bulkImport.snapshot.docs.find((d) => d.relPath === '02-areas/late-imported-2024.md');
+    const courseDocs = bulkImport.snapshot.docs.filter((d) => d.relPath.startsWith('02-areas/course/'));
+    const agentFreshDoc = bulkImport.snapshot.docs.find((d) => d.relPath.endsWith('-AI阶段总结.md'));
+
+    // Historical batch-imported docs stay quiet ('unknown'), NOT 'unread'
+    assert.equal(lateOldDoc?.readStatus, 'unknown');
+    assert.equal(courseDocs.length, 6);
+    assert.ok(courseDocs.every((d) => d.readStatus === 'unknown'));
+    // Fresh today Agent output is still highlighted as 'unread'
+    assert.equal(agentFreshDoc?.readStatus, 'unread');
+
+    // True creation time ordering: 2024 doc imported AFTER 2026-11 doc has earlier calibrated firstSeenAt
+    assert.ok(Date.parse(lateOldDoc.firstSeenAt) < Date.parse(newerDoc.firstSeenAt));
+    assert.match(lateOldDoc.firstSeenAt, /^2024-05-01/);
+
+    // 4. Mark all unread docs as read in one batch transaction, then undo back to unread
+    const unreadBefore = bulkImport.snapshot.docs.filter((d) => d.readStatus === 'unread');
+    assert.equal(unreadBefore.length, 2); // newerDoc + agentFreshDoc
+    const updatedCount = store.setDocsReadBatch(
+      unreadBefore.map((d) => ({ assetId: d.assetId, status: 'read' })),
+    );
+    assert.equal(updatedCount, 2);
+    assert.equal(
+      store.getWorkbenchSnapshot().docs.filter((d) => d.readStatus === 'unread').length,
+      0,
+    );
+
+    // Undo restores exact unread state
+    store.setDocsReadBatch(unreadBefore.map((d) => ({ assetId: d.assetId, status: 'unread' })));
+    assert.equal(
+      store.getWorkbenchSnapshot().docs.filter((d) => d.readStatus === 'unread').length,
+      2,
+    );
+  } finally {
+    store.close();
+    fs.rmSync(vault, { recursive: true, force: true });
+  }
+});

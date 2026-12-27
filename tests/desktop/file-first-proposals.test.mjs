@@ -274,8 +274,20 @@ test('Project Dream CLI supports file-first direct Markdown writes with lightwei
     store.close();
 
     assert.equal(runCli('dream-status', 'inbox').enabled, false);
+    assert.equal(runCli('dream-configure', 'inbox', '--apply').enabled, true);
+    assert.equal(runCli('dream-status', 'inbox').enabled, true);
+    assert.equal(runCli('dream-configure', 'inbox', '--apply', 'off').enabled, false);
     assert.equal(runCli('digest-status', '--apply').enabled, false);
     assert.equal(runCli('dream-status', 'work-capture', project).enabled, false);
+
+    // Also verify dream-configure auto-indexes a brand-new project created while Desktop is closed
+    const brandNewProject = '03-projects/刚建好的新项目';
+    fs.mkdirSync(path.join(vault, brandNewProject, '复盘'), { recursive: true });
+    fs.writeFileSync(path.join(vault, brandNewProject, '启动基线.md'), '# 启动基线\n\n无需重开桌面即可直接授权。\n', 'utf8');
+    assert.equal(
+      runCli('dream-configure', 'work-capture', brandNewProject, '--apply', brandNewProject + '/复盘').enabled,
+      true,
+    );
 
     assert.equal(runCli('dream-configure', 'work-capture', project, '--apply', outDir).enabled, true);
     assert.equal(runCli('dream-configure', 'weekly-review', project, '--apply', outDir).enabled, true);

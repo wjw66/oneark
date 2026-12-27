@@ -31,8 +31,9 @@ const {
     sampleDay, effectiveDisplayName, containers, docs, todos, projectSuggestions, goalOverview,
     selectedGoalId, refreshGoals, selectGoal, tr, readerLightboxSrc,
     readerLightboxAlt, readerLightboxSvg, closeReaderLightbox, showNotice,
-    loadAll, openDoc, openDocById, openDocExternally, revealDocInFinder, setDocReadState,
-    handleRescan, handleTestNotification, handleOpenNotificationSettings, openModal, openExternalUrl,
+    loadAll, openDoc, openDocById, openDocExternally, revealDocInFinder, setDocReadState, markDocsReadBatch,
+    handleRescan, handleTestNotification, handleOpenNotificationSettings, openModal, openExternalUrl, openSystemExternalUrl,
+    readerTabs, syncFocusPageWithTab,
     handleChooseRealVault, handleSwitchToDemo, deletedTodos, handleCreateTodoDirect, handleUpdateTodo,
     handleDeferTodo, handleDeleteTodo, handleRestoreTodo, requestPurgeTodo, requestEmptyTrash,
     handleCreateParentTodo, handlePromoteSubtask, handleAddSubtask, handleToggleSubtask, handleDeleteSubtask,
@@ -286,18 +287,24 @@ function openReadingReview(link: ReadingReviewLink) {
         <FilesWorkspace
           v-else
           :docs="docs"
+          :briefs="todayView.briefs.value"
+          :vault-path="workspace?.vaultPath"
           :containers="containers"
           :locale="locale"
           :is-demo="isDemo"
           :rescanning="rescanning"
           :initial-folder-path="filesInitialFolder"
           :favorites="favorites"
+          :reader-tabs="readerTabs"
           @rescan="handleRescan"
           @open-fullscreen="(doc, terms, point) => openDoc(doc, { highlightTerms: terms, point })"
+          @open-fullscreen-tab="(tab) => syncFocusPageWithTab(tab)"
           @mark-read-state="setDocReadState"
+          @mark-batch-read="markDocsReadBatch"
           @open-external="(relPath) => openDocExternally(relPath)"
           @reveal-file="revealDocInFinder"
           @open-external-url="openExternalUrl"
+          @open-system-url="openSystemExternalUrl"
           @notify="(text, tone) => showNotice(text, { tone })"
         >
           <template #sidebar-toggle>

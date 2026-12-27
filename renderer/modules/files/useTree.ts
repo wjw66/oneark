@@ -35,20 +35,27 @@ export function useTree(props: {
   const treeCollapsed = ref(false);
   const treeSortMode = ref<'name' | 'count'>('name');
 
+  const enCollator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+  const zhCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+
   function folderSortBucket(name: string): number {
     if (/^\d/.test(name)) return 0;
     if (/^[A-Za-z]/.test(name)) return 1;
     return 2;
   }
 
-  function compareFolderNatural(a: TreeNode, b: TreeNode): number {
-    const ba = folderSortBucket(a.name);
-    const bb = folderSortBucket(b.name);
+  function compareNameNatural(nameA: string, nameB: string): number {
+    const ba = folderSortBucket(nameA);
+    const bb = folderSortBucket(nameB);
     if (ba !== bb) return ba - bb;
     if (ba === 1) {
-      return a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' });
+      return enCollator.compare(nameA, nameB);
     }
-    return a.name.localeCompare(b.name, 'zh-CN', { numeric: true });
+    return zhCollator.compare(nameA, nameB);
+  }
+
+  function compareFolderNatural(a: TreeNode, b: TreeNode): number {
+    return compareNameNatural(a.name, b.name);
   }
 
   function compareFolders(a: TreeNode, b: TreeNode, isTopLevel: boolean): number {
@@ -153,9 +160,12 @@ export function useTree(props: {
       leafFolder.directFiles.push(doc);
     }
 
+    const compareTreeFiles = (a: WorkbenchDoc, b: WorkbenchDoc): number =>
+      compareNameNatural(a.title, b.title) || compareNameNatural(a.relPath, b.relPath);
+
     // Sort children & files recursively and aggregate counts
     const finalize = (node: TreeNode): void => {
-      node.directFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      node.directFiles.sort(compareTreeFiles);
       let total = node.directFiles.length;
       let unread = node.directFiles.filter((d) => d.readStatus === 'unread').length;
       for (const child of node.children) {
@@ -173,7 +183,7 @@ export function useTree(props: {
     roots.sort((a, b) => compareFolders(a, b, true));
 
     if (rootDirectFiles.length > 0) {
-      rootDirectFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      rootDirectFiles.sort(compareTreeFiles);
       roots.push({
         path: '__root__',
         name: tr('role.root'),

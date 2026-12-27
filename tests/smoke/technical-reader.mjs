@@ -17,8 +17,12 @@ async function loadModule(entry) {
   new Function('module', 'exports', 'require', bundle[0].output.find(c => c.isEntry).code)(mod, mod.exports, require);
   return mod.exports;
 }
-const [{ parseRichMarkdown, highlightSafeHtml, highlightPlainTextToHtml }, { resolveAsset, readerLink, imageSource, headingKey }] =
-  await Promise.all([loadModule('renderer/markdown.ts'), loadModule('renderer/modules/reader/readerLinks.ts')]);
+const [{ parseRichMarkdown, highlightSafeHtml, highlightPlainTextToHtml }, { resolveAsset, resolveVaultTarget, readerLink, imageSource, headingKey }, { useReaderTabs }] =
+  await Promise.all([
+    loadModule('renderer/markdown.ts'),
+    loadModule('renderer/modules/reader/readerLinks.ts'),
+    loadModule('renderer/modules/reader/useReaderTabs.ts'),
+  ]);
 const basic = parseRichMarkdown(readFileSync(new URL('./reader-basics.md', import.meta.url), 'utf8'));
 assert.equal(basic.frontmatter, null);
 assert.equal(parseRichMarkdown('---\nhttps://example.org\n---').frontmatter, null);
@@ -59,7 +63,62 @@ assert.equal(readerLink(wikiTarget('说明#' + encodeURIComponent('使用方法'
 const highlighted = highlightPlainTextToHtml('C++ & <node> "ok"', ['C++', '&', '<node>', '"ok"']);
 assert.equal(highlighted.count, 4);
 assert.doesNotMatch(highlighted.html, /<node>/);
-console.log('PASS Markdown basics: content, navigation, duplicate paths, images, tables and search');
+
+// Multi-format vault links (.html, .pdf, images, extensionless, folders), missing link dashed style, CJK bare URLs & multi-tab history
+const htmlReport = { assetId: 'rep-1', relPath: '甲/AI晨报.html', fileTypeCode: 'html', title: 'AI晨报' };
+const pdfPaper = { assetId: 'pdf-1', relPath: '乙/论文.pdf', fileTypeCode: 'pdf', title: '论文' };
+const fullDocs = [...docs, htmlReport, pdfPaper];
+assert.equal(resolveVaultTarget(fullDocs, from, './AI晨报.html').doc, htmlReport);
+assert.equal(resolveVaultTarget(fullDocs, from, '../乙/论文.pdf').doc, pdfPaper);
+assert.equal(resolveVaultTarget(fullDocs, from, './插图%20A.png').doc, picture);
+assert.equal(resolveVaultTarget(fullDocs, from, './说明').doc, sibling);
+assert.equal(resolveVaultTarget(fullDocs, from, '../乙/').folderPath, '乙');
+assert.equal(resolveVaultTarget(fullDocs, from, 'file:///etc/passwd', 'any', '/vault').outsideVault, true);
+assert.equal(resolveVaultTarget(fullDocs, from, 'file:///vault/甲/AI晨报.html', 'any', '/vault').doc, htmlReport);
+
+const richLinks = parseRichMarkdown(
+  '[看晨报](./AI晨报.html) [缺失](./不存在.pdf) [[失踪双链]] 详见https://openai.com/research，以及（https://en.wikipedia.org/wiki/Foo_(bar)）。',
+  'zh-CN',
+  {
+    resolveLinkStatus: (href, kind) => {
+      const r = resolveVaultTarget(fullDocs, from, href, kind === 'wiki' ? 'wiki' : 'any');
+      return r.doc ? 'resolved' : r.folderPath ? 'folder' : 'missing';
+    },
+  },
+);
+assert.match(richLinks.html, /class="md-internal-link" data-internal-link="\.\/AI晨报\.html"/);
+assert.match(richLinks.html, /class="md-internal-link is-missing" data-internal-link="\.\/不存在\.pdf"/);
+assert.match(richLinks.html, /class="md-wikilink is-missing" data-wikilink="失踪双链"/);
+assert.match(richLinks.html, /href="https:\/\/openai\.com\/research"/);
+assert.match(richLinks.html, /href="https:\/\/en\.wikipedia\.org\/wiki\/Foo_\(bar\)"/);
+
+const plainLinked = highlightPlainTextToHtml('访问 https://arxiv.org/abs/2406.04692。或发信 mailto:team@oneark.local', ['arxiv']);
+assert.match(plainLinked.html, /class="plain-auto-link" href="https:\/\/arxiv\.org\/abs\/2406\.04692"/);
+assert.match(plainLinked.html, /class="plain-auto-link" href="mailto:team@oneark\.local"/);
+assert.equal(plainLinked.count, 1);
+
+const { ref: vueRef } = require('vue');
+const tabState = useReaderTabs({
+  docs: vueRef([
+    { assetId: 'd1', relPath: '甲/a.md', title: 'Doc A', fileTypeCode: 'md' },
+    { assetId: 'd2', relPath: '甲/b.html', title: 'Doc B', fileTypeCode: 'html' },
+  ]),
+  briefs: vueRef([]),
+});
+const t1 = tabState.openDocTab({ assetId: 'd1', relPath: '甲/a.md', title: 'Doc A', fileTypeCode: 'md' });
+const t2 = tabState.openDocTab({ assetId: 'd2', relPath: '甲/b.html', title: 'Doc B', fileTypeCode: 'html' }, { currentScrollTop: 320 });
+const t3 = tabState.openWebTab('https://example.org/deep-read', { title: 'Deep Read' });
+assert.equal(tabState.tabs.value.length, 3);
+assert.equal(tabState.activeTabId.value, t3.tabId);
+// Closing web tab returns to its opener tab (t2)
+assert.equal(tabState.closeTab(t3.tabId)?.tabId, t2.tabId);
+// Stepping back restores closed web tab or previous visited tab cleanly
+assert.equal(tabState.canStepBack.value, true);
+const stepped = tabState.stepBack();
+assert.equal(stepped?.tabId, t1.tabId);
+assert.equal(stepped?.savedScrollTop, 320);
+
+console.log('PASS Markdown basics: content, navigation, multi-format links, CJK bare URLs, multi-tab history, images, tables and search');
 const checklist = parseRichMarkdown(readFileSync(new URL('./reader-checklist.md', import.meta.url), 'utf8'));
 assert.match(checklist.html, /<li><input disabled="" type="checkbox"> <strong>/);
 assert.match(checklist.html, /<li><p><input disabled="" type="checkbox"> <strong>/);

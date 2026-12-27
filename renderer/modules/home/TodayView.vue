@@ -11,7 +11,7 @@ const {
     focusedGoals, scanSummary, tr, todayBriefs, todayBrief, latestPastBrief, shortTodayDate, dailyQuote,
     headerDateLabel, todayTodos, todayDoneCount, todayLeftCount, progressScale, docToneClass,
     artifactToneClass, docMeta, reviewIcon, isLate, todoSubLabel, openPage, openDoc, openDocById,
-    markDocUnread, handleRescan, openModal, searchOpen, toggleSearch, handleToggleTodo,
+    markDocUnread, markHomeScopeAllRead, handleRescan, openModal, searchOpen, toggleSearch, handleToggleTodo,
     TIME_RANGE_CODES, HOME_INITIAL_LIMIT, HOME_STEP, HOME_MAX_LIMIT, activeContainerCode,
     activeFilter, activeTimeRange, activeFileType, homeFileLimit, inboxDocs, activeContainerObj,
     availableFileTypes, hasActiveFileFilter, filteredDocsAll, unreadCountInScope, visibleHomeDocs,
@@ -222,7 +222,11 @@ const {
                   · {{ tr('files.baselineReady') }}
                 </template>
                 <template v-else-if="scanSummary.newlyDiscovered > 0">
-                  · {{ tr('files.newFound', { n: scanSummary.newlyDiscovered }) }}
+                  · {{
+                    scanSummary.newlyDiscovered > 5
+                      ? tr('files.bulkImportedQuiet', { n: scanSummary.newlyDiscovered })
+                      : tr('files.newFound', { n: scanSummary.newlyDiscovered })
+                  }}
                 </template>
               </span>
               <button class="link" @click="openSettings('vault')">
@@ -255,15 +259,25 @@ const {
             </div>
 
             <div class="filter-bar">
-              <div class="tabs">
+              <div class="flex" style="gap: 8px; flex-wrap: wrap">
+                <div class="tabs">
+                  <button
+                    v-for="code in FILTER_CODES"
+                    :key="code"
+                    :class="{ active: activeFilter === code }"
+                    :aria-pressed="activeFilter === code"
+                    @click="activeFilter = code"
+                  >
+                    {{ labelFilter(locale, code) }}{{ code === 'unread_only' ? ` ${unreadCountInScope}` : '' }}
+                  </button>
+                </div>
                 <button
-                  v-for="code in FILTER_CODES"
-                  :key="code"
-                  :class="{ active: activeFilter === code }"
-                  :aria-pressed="activeFilter === code"
-                  @click="activeFilter = code"
+                  v-if="unreadCountInScope > 0"
+                  type="button"
+                  class="mark-all-read-btn"
+                  @click="markHomeScopeAllRead"
                 >
-                  {{ labelFilter(locale, code) }}{{ code === 'unread_only' ? ` ${unreadCountInScope}` : '' }}
+                  ✓ {{ tr('files.markAllRead') }}
                 </button>
               </div>
               <div class="filter-selects">

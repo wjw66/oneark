@@ -73,10 +73,27 @@ export function labelFilter(locale: LocaleCode, code: FileFilterCode): string {
   return t(locale, `filter.${code}`);
 }
 
+export function effectiveDocTimeMs(doc: Pick<WorkbenchDoc, 'firstSeenAt' | 'mtimeMs'>): number {
+  const firstMs = doc.firstSeenAt ? Date.parse(doc.firstSeenAt) : NaN;
+  const mtime = Number(doc.mtimeMs) || 0;
+  if (Number.isFinite(firstMs) && firstMs > 0) {
+    if (!mtime || firstMs <= mtime + 1000) return firstMs;
+    return mtime;
+  }
+  return mtime;
+}
+
+export function compareDocsByCreatedTime(a: WorkbenchDoc, b: WorkbenchDoc): number {
+  const diff = effectiveDocTimeMs(b) - effectiveDocTimeMs(a);
+  if (diff !== 0) return diff;
+  return a.title.localeCompare(b.title, 'zh-CN', { numeric: true, sensitivity: 'base' });
+}
+
 export function formatDocTime(locale: LocaleCode, doc: WorkbenchDoc): string {
   if (doc.displayTimeHint) return doc.displayTimeHint;
-  if (!doc.mtimeMs) return '';
-  const d = new Date(doc.mtimeMs);
+  const ts = effectiveDocTimeMs(doc);
+  if (!ts) return '';
+  const d = new Date(ts);
   const now = new Date();
   const sameDay =
     d.getFullYear() === now.getFullYear() &&

@@ -6,7 +6,7 @@ import { DataDb } from '../core/storage/data-db';
 import { checkVersion, DATA_SCHEMA_VERSION } from '../core/storage/migrations';
 import { executeTask } from '../core/modules/tasks/service';
 import { exportGitState, importGitState } from '../core/modules/sync/git-state';
-import { claimDigestBatch, digestScheduleStatus, finishDigestBatch, type InboxReceipt } from '../core/modules/dream/digest-schedule';
+import { claimDigestBatch, digestScheduleStatus, finishDigestBatch, setDigestSchedule, type InboxReceipt } from '../core/modules/dream/digest-schedule';
 import { backupWorkspace, restoreWorkspace } from '../core/modules/sync/workspace-backup';
 import {
   claimProjectDream,
@@ -38,7 +38,12 @@ function readDreamReceipt(root: string, batch: string): unknown {
 
 function runDream(db: DataDb, root: string, op: string, args: string[]) {
   const [kind, project, batch, destination] = args;
-  if (kind === 'inbox' && op !== 'dream-configure') {
+  if (kind === 'inbox') {
+    if (op === 'dream-configure') {
+      if (project !== '--apply') throw Error('Inbox Dream configuration requires local --apply');
+      if (batch !== undefined && batch !== 'on' && batch !== 'off') throw Error('Expected optional on/off');
+      return setDigestSchedule(db, batch !== 'off');
+    }
     if (op === 'dream-status') return digestScheduleStatus(db);
     if (op === 'dream-claim') return claimDigestBatch(db, root);
     if (!project) throw Error('A batchId from dream-claim is required');

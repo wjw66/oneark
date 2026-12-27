@@ -1,5 +1,6 @@
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs'),
+  http = require('node:http'),
   path = require('node:path');
 const assert = require('node:assert/strict');
 const home = process.env.ONEARK_HOME;
@@ -9,6 +10,9 @@ const { WorkspaceStore } = require('../../dist/core/workspace/store');
 const { readFavorites } = require('../../dist/core/modules/favorites/store');
 const { registerIpcHandlers } = require('../../dist/desktop/ipc');
 const { getDefaultConfig } = require('../../dist/desktop/config');
+const { registerPreviewScheme, registerPreviewProtocol } = require('../../dist/desktop/preview-protocol');
+const { attachHostWebviewGuards } = require('../../dist/desktop/webview-security');
+registerPreviewScheme();
 const store = new WorkspaceStore();
 const vault = path.join(home, '收藏测试库');
 fs.mkdirSync(vault);
@@ -27,8 +31,34 @@ const watchdog = setTimeout(() => {
   app.exit(1);
 }, 50_000);
 async function verify() {
+  const localWebServer = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    if (req.url === '/popup') {
+      res.end('<!doctype html><title>OneArk Popup Tab</title><h1>Popup Loaded</h1>');
+      return;
+    }
+    res.end('<!doctype html><title>OneArk Web Tab Ready</title><h1>Local Article</h1><a id="popup-link" href="/popup" target="_blank">Open Popup</a>');
+  });
+  await new Promise((resolve) => localWebServer.listen(0, '127.0.0.1', resolve));
+  const webPort = localWebServer.address().port;
+  const localArticleUrl = `http://127.0.0.1:${webPort}/article`;
+
+  fs.writeFileSync(
+    path.join(vault, 'linked-note.md'),
+    `# 关联笔记\n\n正文前段\n\n## 目标锚点\n\n锚点命中-771 · [打开内置网页](${localArticleUrl}) · [缺失死链](./ghost-missing.pdf)\n`,
+  );
+  fs.writeFileSync(
+    path.join(vault, 'report.html'),
+    `<!doctype html><html><head><meta charset="utf-8"><title>沙箱报告</title></head><body><h1>HTML 报告</h1><a id="html-to-md" href="./linked-note.md#目标锚点">跳到关联笔记</a> <a id="html-to-web" href="${localArticleUrl}" target="_blank">跳到网页</a></body></html>`,
+  );
+  fs.appendFileSync(
+    path.join(vault, 'reference.md'),
+    `\n\n[打开HTML报告](./report.html) · [失效链接](./not-here.html)\n`,
+  );
+
   phase = 'mounting the synthetic vault';
   store.open(vault);
+  registerPreviewProtocol(store);
   registerIpcHandlers({
     store,
     getConfig: () => getDefaultConfig(home),
@@ -46,9 +76,11 @@ async function verify() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webviewTag: true,
       backgroundThrottling: false,
     },
   });
+  attachHostWebviewGuards(win.webContents);
   const errors = [];
   win.webContents.on('console-message', ({ level, message }) => {
     if (level === 'error') {
@@ -150,7 +182,7 @@ async function verify() {
   await win.loadFile(path.resolve(__dirname, '../../dist/renderer/index.html'));
   await viewport(1440, 900);
   phase = 'rendering the reader and diagrams';
-  await click('#filelist .file');
+  await run(`Array.from(document.querySelectorAll('#filelist .file')).find(el => el.innerText.includes('reference'))?.click()`);
   await wait("document.body.innerText.includes('reader-check-482')");
   await wait("document.querySelector('.workspace .favorite-toggle:enabled')");
   await click('.workspace .favorite-toggle');
@@ -180,6 +212,59 @@ async function verify() {
   await verifyChecklist('.reader-paper .md-prose');
   phase = 'checking narrow focus layout';
   await verifyNarrowReader('.reader-paper .md-prose');
+
+  phase = 'verifying multi-tab links across Markdown, sandboxed HTML iframe, and isolated Web Tab';
+  assert.equal(await run(`Boolean(document.querySelector('.md-internal-link.is-missing[data-internal-link="./not-here.html"]'))`), true);
+  await click('.md-internal-link.is-missing[data-internal-link="./not-here.html"]');
+  await wait("document.body.innerText.includes('not-here.html')");
+  assert.equal(fs.existsSync(path.join(vault, 'not-here.html')), false);
+
+  // 1. Markdown -> non-.md internal HTML link opens HTML tab
+  await click('.md-internal-link[data-internal-link="./report.html"]');
+  await wait("document.querySelectorAll('.focus-chrome .reader-tab-pill').length === 2");
+  await wait("Boolean(document.querySelector('iframe.html-reader-frame'))");
+  await delay(250);
+
+  // 2. Click relative Markdown link INSIDE sandboxed HTML iframe via Electron webFrameMain
+  const clickedInSandbox = await (async () => {
+    for (let i = 0; i < 40; i++) {
+      const subFrame = win.webContents.mainFrame.frames.find((f) => f.url.startsWith('oneark-preview://doc/'));
+      if (subFrame) {
+        const hasAnchor = await subFrame.executeJavaScript(`Boolean(document.getElementById('html-to-md'))`);
+        if (hasAnchor) {
+          await subFrame.executeJavaScript(`document.getElementById('html-to-md').click(); true;`);
+          return true;
+        }
+      }
+      await delay(70);
+    }
+    return false;
+  })();
+  assert.equal(clickedInSandbox, true, 'Must click link inside real sandboxed HTML preview iframe');
+  await wait("document.body.innerText.includes('锚点命中-771')");
+  assert.equal(await run("document.querySelectorAll('.focus-chrome .reader-tab-pill').length"), 3);
+
+  // 3. Click external HTTP link in Markdown -> opens isolated built-in Web Tab (<webview>)
+  await click(`a[href="${localArticleUrl}"]`);
+  await wait("document.querySelectorAll('.focus-chrome .reader-tab-pill').length === 4");
+  await wait("document.body.innerText.includes('OneArk Web Tab Ready')");
+
+  // Verify strict guest security isolation (no window.oneark inside <webview>) & target="_blank" opening new OneArk tab!
+  const guestWebContents = require('electron').webContents.getAllWebContents().find((wc) => wc.getType() === 'webview');
+  assert.ok(guestWebContents, 'Expected attached Electron webview guest webContents');
+  const guestBridgeType = await guestWebContents.executeJavaScript('typeof window.oneark');
+  assert.equal(guestBridgeType, 'undefined', 'External webview must NEVER expose window.oneark');
+  await guestWebContents.executeJavaScript(`document.getElementById('popup-link').click()`);
+  await wait("document.querySelectorAll('.focus-chrome .reader-tab-pill').length === 5");
+  await wait("document.body.innerText.includes('OneArk Popup Tab')");
+
+  // 4. Test tab history back button & closing other tabs back to reference.md
+  await click('.focus-chrome .reader-nav-step[aria-label*="后退"]');
+  await wait("document.querySelector('.focus-chrome .reader-tab-pill.active')?.innerText.includes('OneArk Web Tab Ready')");
+  await click('.focus-chrome .reader-tab-pill:first-child');
+  await wait("document.body.innerText.includes('reader-check-482')");
+  await click('.focus-chrome .reader-tab-bulk');
+  await wait("document.querySelectorAll('.focus-chrome .reader-tab-pill').length === 1");
   await click('.workspace .reading-aa');
   await wait("document.querySelector('.reading-panel:popover-open')");
   await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
@@ -209,9 +294,14 @@ async function verify() {
   await wait("Boolean(document.querySelector('.goals-workspace'))");
   await click('#nav button[title="文件空间"]');
   phase = 'checking Files workspace layout and search';
-  await click('.files-main-pane .file-row button.file');
+  await run(`Array.from(document.querySelectorAll('.files-main-pane .file-row button.file')).find(el => el.innerText.includes('reference'))?.click()`);
   await verifyChecklist('.files-prose-card .md-prose');
   await verifyNarrowReader('.files-prose-card .md-prose');
+  // Verify multi-tab switching inside FilesWorkspace inline reader too!
+  await click('.files-prose-card .md-internal-link[data-internal-link="./report.html"]');
+  await wait("document.querySelectorAll('.files-main-chrome .reader-tab-pill').length === 2");
+  await click('.files-main-chrome .reader-tab-pill:first-child');
+  await wait("Boolean(document.querySelector('.files-prose-card .md-prose'))");
   for (const index of [5, 6, 1]) await click('#nav button:nth-of-type(' + index + ')');
   await click('#searchBtn');
   await wait("document.querySelector('#lookup input')===document.activeElement");
@@ -222,8 +312,9 @@ async function verify() {
   assert.equal(store.searchWorkbench('capture-smoke').docs.length, 1);
   assert.equal(store.getDataDb().listTodos()[0].title, 'task-smoke');
   assert.deepEqual(errors, []);
+  localWebServer.close();
   win.destroy();
-  console.log('PASS reader, quick note, task, navigation, search, reopen');
+  console.log('PASS reader, multi-tab links, sandboxed HTML iframe links, isolated webview tabs, quick note, task, navigation, search, reopen');
 }
 app
   .whenReady()

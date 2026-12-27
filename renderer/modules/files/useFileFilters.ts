@@ -8,6 +8,7 @@ import type {
 } from '../../../contracts';
 
 import type { PageEntry } from '../../app/navigation';
+import { compareDocsByCreatedTime, effectiveDocTimeMs } from '../../i18n';
 
 const DEFAULT_FILE_FILTER: FileFilterCode = 'recent_added';
 
@@ -57,7 +58,7 @@ export function useFileFilters({ docs, containers, currentPage, locale, sampleDa
     if (activeTimeRange.value !== 'all') {
       const days = activeTimeRange.value === '1d' ? 1 : activeTimeRange.value === '7d' ? 7 : 30;
       const cutoff = Date.now() - days * 86_400_000;
-      const ts = doc.mtimeMs || Date.parse(doc.firstSeenAt) || 0;
+      const ts = effectiveDocTimeMs(doc);
       if (ts < cutoff) return false;
     }
     return true;
@@ -80,23 +81,19 @@ export function useFileFilters({ docs, containers, currentPage, locale, sampleDa
     if (activeFilter.value === 'unread_only') {
       return list
         .filter((d) => d.readStatus === 'unread')
-        .sort((a, b) => b.firstSeenAt.localeCompare(a.firstSeenAt) || b.mtimeMs - a.mtimeMs);
+        .sort(compareDocsByCreatedTime);
     }
 
     if (activeFilter.value === 'recent_added') {
-      return [...list].sort((a, b) => b.firstSeenAt.localeCompare(a.firstSeenAt) || b.mtimeMs - a.mtimeMs);
+      return [...list].sort(compareDocsByCreatedTime);
     }
 
-    // unread_first: newly discovered unread first, then baseline unknown / read by mtime
+    // unread_first: unread first, then baseline unknown / read, always ordered by document's own time
     return [...list].sort((a, b) => {
       const rank = (d: WorkbenchDoc) => (d.readStatus === 'unread' ? 0 : d.readStatus === 'unknown' ? 1 : 2);
       const diff = rank(a) - rank(b);
       if (diff !== 0) return diff;
-      if (a.readStatus === 'unread') {
-        const seenDiff = b.firstSeenAt.localeCompare(a.firstSeenAt);
-        if (seenDiff !== 0) return seenDiff;
-      }
-      return b.mtimeMs - a.mtimeMs;
+      return compareDocsByCreatedTime(a, b);
     });
   });
 

@@ -402,17 +402,20 @@ export function discoverDiskBriefs(params: {
     const parsed = parseHtmlHeadFast(cand.absPath);
 
     // 1. Strict exclusion: profile cards or non-brief explicit oneark:type
-    if (parsed.onearkType && parsed.onearkType !== 'morning-brief') {
+    const explicitMeta =
+      parsed.onearkType === 'morning-brief' ||
+      parsed.onearkType === 'brief' ||
+      parsed.onearkType === 'daily-brief';
+    if (parsed.onearkType && !explicitMeta) {
       continue;
     }
-    if (parsed.onearkType !== 'morning-brief' && PROFILE_CARD_NAME_RE.test(stem)) {
+    if (!explicitMeta && PROFILE_CARD_NAME_RE.test(stem)) {
       continue;
     }
 
     // 2. Positive match check
     const inConfiguredDir = configuredDirs.some((dir) => isInsideRelDir(cand.relPath, dir));
     const inBriefSemanticDir = hasBriefFolderSegment(cand.relPath);
-    const explicitMeta = parsed.onearkType === 'morning-brief';
     const filenameSignalsBrief = BRIEF_FILENAME_RE.test(stem);
 
     if (!explicitMeta && !inConfiguredDir && !inBriefSemanticDir && !filenameSignalsBrief) {

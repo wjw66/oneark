@@ -387,8 +387,12 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
     try {
       const raw = String(body?.url ?? '').trim();
       const parsed = new URL(raw);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return fail('INVALID_URL', '仅支持打开 http/https 链接。');
+      if (
+        parsed.protocol !== 'http:' &&
+        parsed.protocol !== 'https:' &&
+        parsed.protocol !== 'mailto:'
+      ) {
+        return fail('INVALID_URL', '仅支持打开 http/https/mailto 链接。');
       }
       await shell.openExternal(parsed.toString());
       return ok({ opened: true });
@@ -533,6 +537,28 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
       return errorResponse(err, 'SET_DOC_READ_FAILED');
     }
   });
+
+  scoped(
+    'workbench:set-docs-read-batch',
+    (_evt, body: { entries?: Array<{ assetId?: string; status?: 'read' | 'unread' | 'unknown' }> }) => {
+      try {
+        const raw = Array.isArray(body?.entries) ? body.entries : [];
+        const entries = raw
+          .filter((e) => typeof e?.assetId === 'string' && e.assetId.length > 0)
+          .map((e) => ({
+            assetId: String(e.assetId),
+            status: (e.status === 'read' || e.status === 'unread' ? e.status : 'unknown') as
+              | 'read'
+              | 'unread'
+              | 'unknown',
+          }));
+        const updated = ctx.store.setDocsReadBatch(entries);
+        return ok({ updated });
+      } catch (err) {
+        return errorResponse(err, 'SET_DOCS_READ_BATCH_FAILED');
+      }
+    },
+  );
 
   for (const op of taskOperations) {
     ipcMain.handle('workbench:' + op, (_event, input, context: CommandContext) => {

@@ -10,13 +10,16 @@ import {
 } from '../../markdown';
 import { keepReadingPosition, restorePoint, scrollBehavior, scrollToReadingTarget, useReadingProgress } from './readingLayout';
 import { readingTone } from './readingTone';
-import { findSection, imageSource, readerLink } from './readerLinks';
+import { findSection, imageSource, readerLink, resolveVaultTarget } from './readerLinks';
+import { isInlineRenderableDoc } from '../files/useDocumentActions';
 import { handleTechnicalClick } from './technicalBlocks';
 import { renderMermaidInContainer } from '../../mermaid-render';
 
 interface Options {
   currentPage: Readonly<Ref<PageEntry | null>>;
   docs: Readonly<Ref<WorkbenchDoc[]>>;
+  briefs?: Readonly<Ref<Array<{ briefId: string; relPath: string; title: string }>>>;
+  vaultPath?: Readonly<Ref<string | undefined>>;
   locale: Readonly<Ref<LocaleCode>>;
   pageFileLimit: Ref<number>;
   pageFileList: Readonly<Ref<WorkbenchDoc[]>>;
@@ -24,11 +27,16 @@ interface Options {
   showNotice: (message: string, opts?: { tone?: 'error' | 'info' }) => void;
   tr: (key: string, vars?: Record<string, string | number>) => string;
   openDoc: (doc: WorkbenchDoc, options?: Pick<PageEntry, 'fragment'>) => Promise<void>;
-  openExternalUrl: (href: string) => Promise<void>;
+  openDocExternally?: (relPath: string) => Promise<void>;
+  openVaultFolder?: (folderPath: string) => void;
+  openExternalUrl: (href: string, title?: string) => Promise<void>;
+  openSystemExternalUrl?: (href: string) => Promise<void>;
 }
 export function useReader({
   currentPage,
   docs,
+  briefs,
+  vaultPath,
   locale,
   pageFileLimit,
   pageFileList,
@@ -36,7 +44,10 @@ export function useReader({
   showNotice,
   tr,
   openDoc,
+  openDocExternally,
+  openVaultFolder,
   openExternalUrl,
+  openSystemExternalUrl,
 }: Options) {
   const frozenReaderDoc = ref<WorkbenchDoc | null>(null);
   const externalChangeNotice = ref<{
@@ -79,7 +90,10 @@ export function useReader({
   const isImageDoc = computed(() => currentDoc.value?.fileTypeCode === 'image');
   const isFullFrameReader = computed(() => isHtmlDoc.value || isPdfDoc.value);
   const isImmersiveReading = computed(
-    () => currentPage.value?.kind === 'document' || currentPage.value?.kind === 'brief',
+    () =>
+      currentPage.value?.kind === 'document' ||
+      currentPage.value?.kind === 'brief' ||
+      currentPage.value?.kind === 'web',
   );
   const isImmersiveHtml = computed(
     () => currentPage.value?.kind === 'brief' || (currentPage.value?.kind === 'document' && isHtmlDoc.value),
@@ -249,6 +263,9 @@ export function useReader({
       maxScroll?: number;
       src?: string;
       alt?: string;
+      href?: string;
+      title?: string;
+      newTab?: boolean;
     } | null;
     if (!data) return;
 
@@ -281,7 +298,56 @@ export function useReader({
       if (/^(https?:\/\/|data:image\/|oneark-preview:\/\/)/i.test(src)) {
         openReaderImageLightbox(src, typeof data.alt === 'string' ? data.alt : currentDoc.value?.title || '');
       }
+      return;
     }
+
+    if (data.type === 'oneark-iframe-link' && typeof data.href === 'string') {
+      const rawHref = data.href.trim();
+      if (!rawHref) return;
+      if (/^https?:\/\//i.test(rawHref)) {
+        void openExternalUrl(rawHref, typeof (data as { title?: string }).title === 'string' ? (data as { title?: string }).title : undefined);
+        return;
+      }
+      if (/^mailto:/i.test(rawHref)) {
+        void (openSystemExternalUrl ?? openExternalUrl)(rawHref);
+        return;
+      }
+      let fromRelPath = '';
+      if (currentPage.value?.kind === 'document' && currentDoc.value) {
+        fromRelPath = currentDoc.value.relPath;
+      } else if (currentPage.value?.kind === 'brief' && currentPage.value.briefId) {
+        fromRelPath = briefs?.value.find((b) => b.briefId === currentPage.value?.briefId)?.relPath ?? '';
+      }
+      const resolved = resolveVaultTarget(docs.value, { relPath: fromRelPath }, rawHref, 'any', vaultPath?.value);
+      void dispatchResolvedVaultLink(resolved);
+    }
+  }
+
+  async function dispatchResolvedVaultLink(link: ReturnType<typeof resolveVaultTarget>): Promise<void> {
+    if (link.outsideVault) {
+      showNotice(tr('reader.outsideVaultBlocked', { target: link.raw }), { tone: 'error' });
+      return;
+    }
+    if (link.doc) {
+      if (currentPage.value?.kind === 'document' && link.doc.assetId === currentDoc.value?.assetId) {
+        jumpToFragment(link.fragment ?? '');
+        return;
+      }
+      if (!isInlineRenderableDoc(link.doc)) {
+        if (openDocExternally) {
+          await openDocExternally(link.doc.relPath);
+          showNotice(tr('reader.openedExternally', { target: link.doc.relPath }));
+        }
+        return;
+      }
+      await openDoc(link.doc, { fragment: link.fragment });
+      return;
+    }
+    if (link.folderPath && openVaultFolder) {
+      openVaultFolder(link.folderPath);
+      return;
+    }
+    showNotice(tr('reader.linkNotFound', { target: link.raw }), { tone: 'error' });
   }
 
   function openReaderImageLightbox(src: string, alt = ''): void {
@@ -306,8 +372,21 @@ export function useReader({
 
   const parsedMarkdownDoc = computed<MarkdownDocumentView | null>(() => {
     if (!isMarkdownDoc.value || !currentDoc.value?.body) return null;
-    return parseRichMarkdown(currentDoc.value.body, locale.value, {
-      resolveImageSrc: href => imageSource(docs.value, currentDoc.value, href),
+    const fromDoc = currentDoc.value;
+    return parseRichMarkdown(fromDoc.body, locale.value, {
+      resolveImageSrc: href => imageSource(docs.value, fromDoc, href),
+      resolveLinkStatus: (href, kind) => {
+        const resolved = resolveVaultTarget(
+          docs.value,
+          fromDoc,
+          href,
+          kind === 'wiki' ? 'wiki' : 'any',
+          vaultPath?.value,
+        );
+        if (resolved.doc) return 'resolved';
+        if (resolved.folderPath) return 'folder';
+        return 'missing';
+      },
     });
   });
   const readerHeadings = computed(() => parsedMarkdownDoc.value?.headings ?? []);
@@ -404,12 +483,10 @@ export function useReader({
       return;
     }
 
-    const link = target && currentDoc.value && readerLink(target, docs.value, currentDoc.value);
+    const link = target && currentDoc.value && readerLink(target, docs.value, currentDoc.value, vaultPath?.value);
     if (link) {
       event.preventDefault();
-      if (!link.doc) showNotice(tr('reader.linkNotFound', { target: link.raw }), { tone: 'error' });
-      else if (link.doc.assetId === currentDoc.value?.assetId) jumpToFragment(link.fragment ?? '');
-      else await openDoc(link.doc, { fragment: link.fragment });
+      await dispatchResolvedVaultLink(link);
       return;
     }
 
@@ -418,7 +495,12 @@ export function useReader({
       const rawHref = anchorEl.getAttribute('href')?.trim() ?? '';
       if (/^https?:\/\//i.test(rawHref)) {
         event.preventDefault();
-        await openExternalUrl(rawHref);
+        await openExternalUrl(rawHref, anchorEl.textContent?.trim());
+        return;
+      }
+      if (/^mailto:/i.test(rawHref)) {
+        event.preventDefault();
+        await (openSystemExternalUrl ?? openExternalUrl)(rawHref);
         return;
       }
     }
@@ -463,7 +545,7 @@ export function useReader({
   }, { flush: 'post' });
 
   watch(
-    () => [currentPage.value?.kind, currentPage.value?.docId, currentPage.value?.briefId, previewReloadTick.value],
+    () => [currentPage.value?.kind, currentPage.value?.docId, currentPage.value?.briefId, currentPage.value?.tabId, previewReloadTick.value],
     () => {
       resetFocusChrome();
       if (isImmersiveReading.value) {

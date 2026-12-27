@@ -137,6 +137,7 @@ export class AssetRepository {
            fingerprint = excluded.fingerprint,
            body = excluded.body,
            is_missing = 0,
+           first_seen_at = excluded.first_seen_at,
            last_seen_at = excluded.last_seen_at`,
       );
 
@@ -498,6 +499,36 @@ export class AssetRepository {
       action: read ? 'mark_read' : 'mark_unread',
       targetId: assetId,
     });
+  }
+
+  setDocsReadBatch(entries: Array<{ assetId: string; status: ReadStatusCode }>): number {
+    this.owner.ensureOpen();
+    if (!entries.length) return 0;
+    const now = new Date().toISOString();
+    const stmt = this.db.prepare(
+      `INSERT INTO asset_state(asset_id, read_status, read_position, importance, temperature, updated_at)
+       VALUES (?, ?, NULL, 'normal', 'normal', ?)
+       ON CONFLICT(asset_id) DO UPDATE SET
+         read_status = excluded.read_status,
+         updated_at = excluded.updated_at`,
+    );
+    let count = 0;
+    for (const entry of entries) {
+      if (!entry.assetId) continue;
+      const status: ReadStatusCode =
+        entry.status === 'read' || entry.status === 'unread' ? entry.status : 'unknown';
+      stmt.run(entry.assetId, status, now);
+      count += 1;
+    }
+    if (count > 0) {
+      this.owner.appendActivity({
+        actor: 'user',
+        action: 'mark_read_batch',
+        targetId: entries[0].assetId,
+        payload: { count },
+      });
+    }
+    return count;
   }
 
   updateDocBodyAndStats(params: {

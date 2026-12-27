@@ -578,6 +578,10 @@ export class WorkspaceStore {
     this.getDataDb().setDocReadStatus(assetId, read);
   }
 
+  setDocsReadBatch(entries: Array<{ assetId: string; status: import('../types').ReadStatusCode }>): number {
+    return this.getDataDb().setDocsReadBatch(entries);
+  }
+
   createTodo(input: TodoCreateInput): WorkbenchTodo {
     if (!input.title.trim()) {
       throw new StorageError('EMPTY_CONTENT', '待办标题不能为空。');

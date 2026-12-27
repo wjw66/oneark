@@ -40,11 +40,44 @@ function isSafeExternalHref(href: string | null | undefined): boolean {
   );
 }
 
-function isInternalMdHref(href: string | null | undefined): boolean {
+function isInternalVaultHref(href: string | null | undefined): boolean {
   if (!href) return false;
   const trimmed = href.trim();
-  if (/^(https?:|mailto:|javascript:|data:)/i.test(trimmed)) return false;
-  return /\.md(?:[?#].*)?$/i.test(trimmed);
+  if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) return false;
+  if (/^file:\/\//i.test(trimmed)) return true;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(trimmed)) return false;
+  return true;
+}
+
+const BARE_HTTP_RE = /^https?:\/\/[^\s<>'"`\u3000-\u303f\uff00-\uffef\u4e00-\u9fff“”‘’—…]+/i;
+
+export function trimBareUrlCandidate(candidate: string): string {
+  let url = candidate;
+  while (url.length > 8) {
+    const last = url[url.length - 1];
+    if (/[.,;:!?]/.test(last)) {
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (last === ')') {
+      const opens = (url.match(/\(/g) ?? []).length;
+      const closes = (url.match(/\)/g) ?? []).length;
+      if (closes > opens) {
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    if (last === ']') {
+      const opens = (url.match(/\[/g) ?? []).length;
+      const closes = (url.match(/\]/g) ?? []).length;
+      if (closes > opens) {
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+  return url;
 }
 
 function stripQuotes(raw: string): string {
@@ -219,6 +252,7 @@ const CALLOUT_LABELS: Record<string, { kind: string; zh: string; en: string }> =
 
 export interface ParseMarkdownOptions {
   resolveImageSrc?: (href: string) => string | null;
+  resolveLinkStatus?: (href: string, kind: 'internal' | 'wiki') => 'resolved' | 'folder' | 'missing';
 }
 
 export function parseRichMarkdown(
@@ -319,8 +353,18 @@ export function parseRichMarkdown(
         insideLink = true;
         const label = this.parser.parseInline(token.tokens);
         insideLink = false;
-        if (isInternalMdHref(token.href)) {
-          return `<button type="button" class="md-internal-link" data-internal-link="${escapeHtml(token.href)}">${label}</button>`;
+        if (isInternalVaultHref(token.href)) {
+          const status = options?.resolveLinkStatus?.(token.href, 'internal');
+          const cls = status === 'missing' ? 'md-internal-link is-missing' : 'md-internal-link';
+          const titleText =
+            token.title ||
+            (status === 'missing'
+              ? locale === 'en-US'
+                ? `Missing in vault: ${token.href}`
+                : `库内未找到：${token.href}`
+              : '');
+          const titleAttr = titleText ? ` title="${escapeHtml(titleText)}"` : '';
+          return `<button type="button" class="${cls}" data-internal-link="${escapeHtml(token.href)}"${titleAttr}>${label}</button>`;
         }
         if (!isSafeExternalHref(token.href)) {
           return label;
@@ -376,9 +420,41 @@ export function parseRichMarkdown(
           };
         },
         renderer(token) {
-          const t = escapeHtml(String(token.target ?? ''));
+          const rawTarget = String(token.target ?? '');
+          const t = escapeHtml(rawTarget);
           const a = escapeHtml(String(token.alias ?? token.target ?? ''));
-          return `<button type="button" class="md-wikilink" data-wikilink="${t}">${a}</button>`;
+          const status = options?.resolveLinkStatus?.(rawTarget, 'wiki');
+          const cls = status === 'missing' ? 'md-wikilink is-missing' : 'md-wikilink';
+          const titleAttr =
+            status === 'missing'
+              ? ` title="${escapeHtml(locale === 'en-US' ? `Missing in vault: ${rawTarget}` : `库内未找到：${rawTarget}`)}"`
+              : '';
+          return `<button type="button" class="${cls}" data-wikilink="${t}"${titleAttr}>${a}</button>`;
+        },
+      },
+      {
+        // Intercept bare http/https URLs (including CJK-adjacent URLs like "详见https://...。")
+        // before Marked's GFM autolink swallows trailing Chinese text/punctuation.
+        name: 'cjkBareUrl',
+        level: 'inline',
+        start(src: string) {
+          const idx = src.search(/https?:\/\//i);
+          return idx >= 0 ? idx : undefined;
+        },
+        tokenizer(src: string) {
+          const match = BARE_HTTP_RE.exec(src);
+          if (!match) return undefined;
+          const clean = trimBareUrlCandidate(match[0]);
+          if (!/^https?:\/\/[a-z0-9]/i.test(clean)) return undefined;
+          return {
+            type: 'cjkBareUrl',
+            raw: clean,
+            href: clean,
+          };
+        },
+        renderer(token) {
+          const href = escapeHtml(String(token.href ?? ''));
+          return `<a href="${href}" target="_blank" rel="noopener noreferrer">${href}</a>`;
         },
       },
       {
@@ -477,6 +553,25 @@ export function highlightPlainTextToHtml(
   rawText: string,
   terms: string[],
 ): { html: string; count: number } {
-  const escaped = escapeHtml(rawText);
-  return highlightSafeHtml(escaped, terms);
+  if (!rawText) return { html: '', count: 0 };
+  const tokenRe = /(https?:\/\/[^\s<>'"`\u3000-\u303f\uff00-\uffef\u4e00-\u9fff“”‘’—…]+|mailto:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/gi;
+  let cursor = 0;
+  let safeWithLinks = '';
+  let m: RegExpExecArray | null;
+  while ((m = tokenRe.exec(rawText)) !== null) {
+    const start = m.index;
+    const rawCandidate = m[0];
+    const cleanUrl = /^mailto:/i.test(rawCandidate) ? rawCandidate : trimBareUrlCandidate(rawCandidate);
+    if (start > cursor) {
+      safeWithLinks += escapeHtml(rawText.slice(cursor, start));
+    }
+    const escapedUrl = escapeHtml(cleanUrl);
+    safeWithLinks += `<a class="plain-auto-link" href="${escapedUrl}" target="_blank" rel="noopener noreferrer">${escapedUrl}</a>`;
+    cursor = start + cleanUrl.length;
+    tokenRe.lastIndex = cursor;
+  }
+  if (cursor < rawText.length) {
+    safeWithLinks += escapeHtml(rawText.slice(cursor));
+  }
+  return highlightSafeHtml(safeWithLinks, terms);
 }

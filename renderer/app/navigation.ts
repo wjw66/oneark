@@ -23,6 +23,7 @@ export interface WorkbenchNotice {
 export type PageKind =
   | 'document'
   | 'brief'
+  | 'web'
   | 'history'
   | 'files'
   | 'inbox'
@@ -34,8 +35,11 @@ export type PageKind =
 
 export interface PageEntry {
   kind: PageKind;
+  tabId?: string;
   docId?: string;
   briefId?: string;
+  webUrl?: string;
+  webTitle?: string;
   goalId?: string;
   justReadDocId?: string;
   highlightTerms?: string[];

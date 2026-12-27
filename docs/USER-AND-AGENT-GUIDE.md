@@ -139,7 +139,8 @@
 1. 采用“分块追问 + 亮草案纠偏”的方式与我沟通，每次只问 2～3 个关键问题，不要一次性抛出长问卷；
 2. 必问清我的目录语言偏好（纯中文 / 纯英文 / 按读者分中英 / 按层级分中英）以及希望存放新知识库的本地路径；
 3. 在创建任何文件夹之前，必须先向我展示 2～3 套差异化目录草案，并用 4～5 件我日常最常遇到的真实物件做“3 秒归位模拟投放”，等我明确拍板后再落盘；
-4. 落盘时一次性交付：拍板的克制目录（拒绝空壳套娃）、Personal 三层个人记忆（只写真实确认信息，严禁编造）、人机共读的根目录 README.md 宪法、单文件离线个人画像卡 HTML、.ark/profile.json 以及第 1 份示范整理笔记。
+4. 落盘时一次性交付：拍板的克制目录（拒绝空壳套娃）、Personal 三层个人记忆（只写真实确认信息，严禁编造）、人机共读的根目录 README.md 宪法、单文件离线个人画像卡 HTML、.ark/profile.json 以及第 1 份示范整理笔记；
+5. 建库挂载完成后【切勿直接结束任务】：请先用大白话告诉我“Dream 闲时整理、关键决策/成果留痕与晨报/周复盘自动化提示词机制”有什么意义、能帮我解决什么现实痛点，并询问我是否需要开启；在我确认需要后，不要只写完提示词文档就停下，请一气呵成继续跑完后置闭环（生成零占位符专属提示词速查手册、开启后台定时授权、并基于我们刚聊到的目标当场实跑出首篇关键决策基线、首批真实待办与首期 HTML 晨报点亮工作台）。
 ```
 
 ---
@@ -519,7 +520,8 @@ diffSummary: "新增连接超时重试边界条件"  # 配合 digestedFrom 必�
 | `status` | 只读返回 `{ workspaceId }`，校验知识库是否已由 OneArk 初始化 |
 | `dream-status inbox` | 只读查看随手记定时归纳开关、当前租约到期时间与最近完成日期 |
 | `dream-status <work-capture\|weekly-review> "<PROJECT>"` | 只读查看指定项目的定时任务启用目录、租约状态、回溯起点与最近产物路径 |
-| `dream-configure <work-capture\|weekly-review> "<PROJECT>" --apply ["<OUTPUT_DIR>"] [--since YYYY-MM-DD]` | 本机显式 `--apply` 授权启用（或省略 `<OUTPUT_DIR>` 暂停）项目定时任务；`work-capture` 支持 `--since` 指定历史补跑起点 |
+| `dream-configure inbox --apply [on\|off]` | 本机显式 `--apply` 一键开启（或传入 `off` 暂停）随手记外部定时领取开关 |
+| `dream-configure <work-capture\|weekly-review> "<PROJECT>" --apply ["<OUTPUT_DIR>"] [--since YYYY-MM-DD]` | 本机显式 `--apply` 授权启用（或省略 `<OUTPUT_DIR>` 暂停）项目定时任务（未索引的新建项目目录会自动局部扫描登记）；`work-capture` 支持 `--since` 指定历史补跑起点 |
 | `dream-claim inbox` | 领取最多 12 条待归纳随手记（30 分钟租约），返回 `batchId`、`sources` 与 `receiptPath` |
 | `dream-finish inbox "<batchId>" --receipt` | 读取 `.ark/dream-receipts/<batchId>.json`（`{ outputs, outcomes }`），离线同步登记资产、归纳对照与搜索索引 |
 | `dream-release inbox "<batchId>"` | 主动释放未完成的随手记批次租约 |

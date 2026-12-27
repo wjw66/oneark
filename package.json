@@ -1,6 +1,6 @@
 {
   "name": "oneark",
-  "version": "0.1.0",
+  "version": "0.4.1",
   "description": "OneArk · 不可变桌面薄壳与可演进个人资产成长工作台",
   "main": "dist/desktop/main.js",
   "private": true,
@@ -17,7 +17,10 @@
     "build:desktop": "tsc -p tsconfig.desktop.json",
     "build:renderer": "vite build",
     "build": "pnpm run build:desktop && pnpm run build:renderer",
+    "package:macos": "pnpm run build && node scripts/package-macos.mjs",
+    "package:macos-kit": "pnpm run package:macos && node scripts/package-release-kit.mjs",
     "package:windows": "pnpm run build && node scripts/package-windows.mjs",
+    "package:windows-kit": "pnpm run package:windows && node scripts/package-windows-kit.mjs",
     "dev:renderer": "vite",
     "dev": "pnpm run build && electron .",
     "start": "pnpm run build && electron .",

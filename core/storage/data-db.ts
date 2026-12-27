@@ -284,6 +284,9 @@ export class DataDb {
   setDocReadStatus(...args: Parameters<AssetRepository['setDocReadStatus']>) {
     return this.transaction(() => this.assets.setDocReadStatus(...args));
   }
+  setDocsReadBatch(...args: Parameters<AssetRepository['setDocsReadBatch']>) {
+    return this.transaction(() => this.assets.setDocsReadBatch(...args));
+  }
   updateDocBodyAndStats(...args: Parameters<AssetRepository['updateDocBodyAndStats']>) {
     return this.transaction(() => this.assets.updateDocBodyAndStats(...args));
   }

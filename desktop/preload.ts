@@ -170,6 +170,10 @@ const onearkBridge = {
       ipcRenderer.invoke('workbench:open-brief-external', { briefId }),
     setDocRead: (assetId: string, read: boolean): Promise<ApiResponse<{ ok: boolean }>> =>
       command('workbench:set-doc-read', { assetId, read }),
+    setDocsReadBatch: (
+      entries: Array<{ assetId: string; status: 'read' | 'unread' | 'unknown' }>,
+    ): Promise<ApiResponse<{ updated: number }>> =>
+      command('workbench:set-docs-read-batch', { entries }),
     createTodo: (input: TodoCreateInput, requestId?: string): Promise<ApiResponse<WorkbenchTodo>> =>
       command('workbench:create-todo', input, requestId),
     updateTodo: (taskId: string, patch: TodoPatch): Promise<ApiResponse<WorkbenchTodo>> =>
@@ -316,6 +320,12 @@ const onearkBridge = {
       const listener = (_evt: Electron.IpcRendererEvent, taskId: string) => handler(taskId);
       ipcRenderer.on('ui:focus-todo', listener);
       return () => ipcRenderer.removeListener('ui:focus-todo', listener);
+    },
+    onOpenWebTab: (handler: (payload: { url: string; title?: string }) => void): (() => void) => {
+      const listener = (_evt: Electron.IpcRendererEvent, payload: { url: string; title?: string }) =>
+        handler(payload);
+      ipcRenderer.on('webview:open-url-in-tab', listener);
+      return () => ipcRenderer.removeListener('webview:open-url-in-tab', listener);
     },
   },
 };

@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, Tray, app, dialog, globalShortcut, shell } from 'electron';
-import { getDemoVaultDir, loadConfig, parseVaultArg, updateConfig } from './config';
+import { getDemoVaultDir, getOneArkHomeDir, loadConfig, parseVaultArg, updateConfig } from './config';
 import { UiEscapeHatch } from './escape-hatch';
 import { registerIpcHandlers } from './ipc';
 import { buildApplicationMenu, buildTrayMenu, createTrayIcon, type ShellMenuCallbacks } from './menu-tray';
 import { createCloseToTrayController } from './window-close';
 import { registerPreviewProtocol, registerPreviewScheme } from './preview-protocol';
+import { attachHostWebviewGuards, forwardUrlToHostTab } from './webview-security';
 import { ReminderScheduler } from './reminders/scheduler';
 import { StorageError } from './storage/data-db';
 import { WorkspaceStore } from './storage/workspace-store';
@@ -315,8 +316,11 @@ function createMainWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
+      webviewTag: true,
     },
   });
+
+  attachHostWebviewGuards(mainWindow.webContents);
 
   const probeTimeoutMs = Number(process.env.ONEARK_ESCAPE_TIMEOUT_MS || '5000');
   escapeHatch = new UiEscapeHatch(
@@ -332,13 +336,15 @@ function createMainWindow(): void {
   );
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
-        void shell.openExternal(parsed.toString());
+    if (!forwardUrlToHostTab(mainWindow?.webContents, url)) {
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+          void shell.openExternal(parsed.toString());
+        }
+      } catch {
+        // Ignore malformed external URLs.
       }
-    } catch {
-      // Ignore malformed external URLs.
     }
     return { action: 'deny' };
   });
@@ -390,11 +396,23 @@ function createMainWindow(): void {
   loadActiveUiIntoWindow();
 }
 
+if (process.env.ONEARK_HOME?.trim()) {
+  const isolatedUserData = path.join(getOneArkHomeDir(), 'electron');
+  fs.mkdirSync(isolatedUserData, { recursive: true });
+  app.setPath('userData', isolatedUserData);
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, commandLine) => {
+    const requestedVault = parseVaultArg(commandLine);
+    if (requestedVault) {
+      void openWorkspaceAt(requestedVault).catch((err) => {
+        console.warn('[OneArk] Failed to switch vault from second-instance args:', err);
+      });
+    }
     showAndFocusWindow(false);
   });
 

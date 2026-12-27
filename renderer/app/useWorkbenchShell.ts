@@ -21,6 +21,11 @@ export interface ShellHooks {
   refreshFavorites: () => Promise<void>;
   loadDreamState: () => Promise<void>;
   hasUnsavedDraft: (kind: ModalKind) => boolean;
+  onOpenBriefEntry?: (briefId: string) => void;
+  canStepTabBack?: () => boolean;
+  canStepTabForward?: () => boolean;
+  stepTabBack?: () => boolean;
+  stepTabForward?: () => boolean;
 }
 
 export function useWorkbenchShell(options: {
@@ -147,23 +152,43 @@ export function useWorkbenchShell(options: {
 
   let homeSavedScrollTop = 0;
 
+  function isReaderPageKind(kind: PageEntry['kind'] | undefined): boolean {
+    return kind === 'document' || kind === 'brief' || kind === 'web';
+  }
+
   function openPage(entry: PageEntry): void {
     hooks?.closeSearch();
     menuOpen.value = false;
+    if (entry.kind === 'brief' && entry.briefId) {
+      hooks?.onOpenBriefEntry?.(entry.briefId);
+    }
+    const top = pageStack.value.at(-1);
+    if (top && isReaderPageKind(top.kind) && isReaderPageKind(entry.kind)) {
+      const preservedJustRead = entry.justReadDocId ?? top.justReadDocId;
+      pageStack.value[pageStack.value.length - 1] = {
+        ...entry,
+        justReadDocId: preservedJustRead,
+      };
+      void nextTick(() => {
+        if (hooks?.workspaceElRef.value) {
+          hooks.workspaceElRef.value.scrollTop = 0;
+        }
+      });
+      return;
+    }
     if (pageStack.value.length === 0) {
       homeSavedScrollTop = window.scrollY || document.documentElement.scrollTop || 0;
-    } else {
-      const top = pageStack.value.at(-1);
-      if (top && hooks?.workspaceElRef.value) {
-        top.savedScrollTop = hooks.workspaceElRef.value.scrollTop;
-      }
+    } else if (top && hooks?.workspaceElRef.value) {
+      top.savedScrollTop = hooks.workspaceElRef.value.scrollTop;
     }
     if ((entry.kind === 'files' || entry.kind === 'inbox' || entry.kind === 'memory') && hooks) {
       hooks.pageFileLimit.value = hooks.allFilesBatch;
     }
     pageStack.value.push(entry);
     void nextTick(() => {
-      if (hooks?.workspaceElRef.value) hooks.workspaceElRef.value.scrollTop = 0;
+      if (hooks?.workspaceElRef.value) {
+        hooks.workspaceElRef.value.scrollTop = 0;
+      }
     });
   }
 
@@ -278,12 +303,26 @@ export function useWorkbenchShell(options: {
     if (event.isComposing) return;
     if (
       ((event.metaKey && event.key === '[') || (event.altKey && event.key === 'ArrowLeft')) &&
-      !modalKind.value &&
-      pageStack.value.length > 0
+      !modalKind.value
     ) {
-      event.preventDefault();
-      popPage();
-      return;
+      if (hooks?.canStepTabBack?.() && hooks.stepTabBack?.()) {
+        event.preventDefault();
+        return;
+      }
+      if (pageStack.value.length > 0) {
+        event.preventDefault();
+        popPage();
+        return;
+      }
+    }
+    if (
+      ((event.metaKey && event.key === ']') || (event.altKey && event.key === 'ArrowRight')) &&
+      !modalKind.value
+    ) {
+      if (hooks?.canStepTabForward?.() && hooks.stepTabForward?.()) {
+        event.preventDefault();
+        return;
+      }
     }
     if ((event.metaKey || event.ctrlKey) && event.key === '\\' && !modalKind.value && !currentPage.value) {
       event.preventDefault();

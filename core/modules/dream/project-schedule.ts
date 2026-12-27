@@ -74,6 +74,12 @@ export function configureProjectDream(db: DataDb, vault: string, task: ProjectDr
     !Number.isFinite(+start) || localDay(start) !== since || +start > +now)) {
     throw new StorageError('INVALID_DREAM_DATE', '补跑需要现有项目产物目录和有效的起始日期（YYYY-MM-DD）。');
   }
+  if (dir) {
+    existingDirectory(vault, project, dir);
+    if (!db.listDiskAssets().some(row => !row.isMissing && projectDocumentFolder(row) === project)) {
+      refreshDreamProject(db, vault, project, () => true);
+    }
+  }
   const key = settingKey(task, project);
   return db.transaction(() => {
     const previous = db.getSetting<ProjectSchedule>(key);

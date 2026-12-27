@@ -87,16 +87,24 @@
   .md-prose li input[type="checkbox"]:checked::after { content: none; }
 }
 .md-prose hr { margin: 2.35em 0; border: 0; border-top: 1px solid var(--line); }
-.md-prose :is(a,.md-internal-link,.md-wikilink) {
+.md-prose :is(a,.md-internal-link,.md-wikilink),
+.plain-auto-link {
   display: inline;
   color: var(--pine);
+  cursor: pointer;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 46%, transparent);
   text-underline-offset: .22em;
 }
-.md-prose :is(a,.md-internal-link,.md-wikilink):hover {
+.md-prose :is(a,.md-internal-link,.md-wikilink):hover,
+.plain-auto-link:hover {
   background: var(--pale);
   text-decoration-color: currentColor;
+}
+.md-prose :is(.md-internal-link,.md-wikilink).is-missing {
+  color: color-mix(in srgb, var(--md-rose, #b45346) 72%, var(--muted));
+  text-decoration-style: dashed;
+  text-decoration-color: color-mix(in srgb, currentColor 62%, transparent);
 }
 .md-prose :is(a, .md-internal-link) img.md-zoomable-img { cursor: pointer; }
 /* Keep a badge in the text flow. Only a stand-alone illustration gets page margins. */

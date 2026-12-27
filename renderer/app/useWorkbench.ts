@@ -21,6 +21,7 @@ import { useWorkbenchQuickActions } from '../modules/goals/useWorkbenchQuickActi
 import { useTodaySummary } from '../modules/home/useTodaySummary';
 import { useMemory } from '../modules/memory/useMemory';
 import { useReader } from '../modules/reader/useReader';
+import { useReaderTabs, type ReaderTab } from '../modules/reader/useReaderTabs';
 import { useReviews } from '../modules/reviews/useReviews';
 import { useSearch } from '../modules/search/useSearch';
 import { useSettings } from '../modules/settings/useSettings';
@@ -65,6 +66,9 @@ export function useWorkbench() {
 
   const containers = computed<DirectoryContainer[]>(() => snapshot.value?.containers ?? []);
   const docs = computed(() => snapshot.value?.docs ?? []);
+  const rawBriefs = computed(() => snapshot.value?.briefs ?? []);
+  const vaultPath = computed(() => workspace.value?.vaultPath);
+  const readerTabs = useReaderTabs({ docs, briefs: rawBriefs });
   const todos = computed(() => snapshot.value?.todos ?? []);
   const reflection = computed(() => snapshot.value?.reflection ?? null);
   const scanSummary = computed(() => snapshot.value?.scanSummary ?? workspace.value?.lastScan ?? null);
@@ -340,10 +344,21 @@ export function useWorkbench() {
     resetTransientWorkspaceUiState,
     showNotice,
     tr,
-    getReaderRefs: () => ({ frozenReaderDoc: reader.frozenReaderDoc, externalChangeNotice: reader.externalChangeNotice }),
+    getReaderRefs: () => ({
+      frozenReaderDoc: reader.frozenReaderDoc,
+      externalChangeNotice: reader.externalChangeNotice,
+      workspaceElRef: reader.workspaceElRef,
+    }),
+    onOpenDocTab: (doc, opts) => readerTabs.openDocTab(doc, opts),
+    onOpenWebUrlTab: (url, title) => {
+      const currentScrollTop =
+        currentPage.value?.kind === 'document' ? reader.workspaceElRef.value?.scrollTop : undefined;
+      return readerTabs.openWebTab(url, { title, currentScrollTop });
+    },
   });
   const {
     openExternalUrl,
+    openSystemExternalUrl,
     openDoc,
     openDocById,
     openDocByRelPath,
@@ -351,6 +366,7 @@ export function useWorkbench() {
     revealDocInFinder,
     setDocReadState,
     markDocUnread,
+    markDocsReadBatch,
     handleWorkspaceChanged,
     handleRescan,
     handleSetContainerRole,
@@ -363,6 +379,8 @@ export function useWorkbench() {
   const reader = useReader({
     currentPage,
     docs,
+    briefs: rawBriefs,
+    vaultPath,
     locale,
     pageFileLimit,
     pageFileList,
@@ -371,7 +389,12 @@ export function useWorkbench() {
     tr,
     openDoc: (doc: WorkbenchDoc, opts?: Pick<PageEntry, 'highlightTerms' | 'point' | 'fragment'>) =>
       openDoc(doc, opts),
+    openDocExternally: (relPath: string) => openDocExternally(relPath),
+    openVaultFolder: (folderPath: string) => {
+      switchPrimaryView('files', folderPath);
+    },
     openExternalUrl,
+    openSystemExternalUrl,
   });
   const {
     frozenReaderDoc,
@@ -568,9 +591,106 @@ export function useWorkbench() {
     recommendedBriefDirs,
   });
 
+  function syncFocusPageWithTab(tab: ReaderTab | null): void {
+    if (!tab) {
+      if (
+        currentPage.value?.kind === 'document' ||
+        currentPage.value?.kind === 'brief' ||
+        currentPage.value?.kind === 'web'
+      ) {
+        popPage();
+      }
+      return;
+    }
+    externalChangeNotice.value = null;
+    if (tab.kind === 'document' && tab.docId) {
+      const targetDoc = docs.value.find((d) => d.assetId === tab.docId) ?? null;
+      frozenReaderDoc.value = targetDoc ? { ...targetDoc } : null;
+      openPage({
+        kind: 'document',
+        tabId: tab.tabId,
+        docId: tab.docId,
+        fragment: tab.fragment,
+        highlightTerms: tab.highlightTerms,
+        savedScrollTop: tab.savedScrollTop,
+        point: tab.point,
+      });
+    } else if (tab.kind === 'brief' && tab.briefId) {
+      frozenReaderDoc.value = null;
+      openPage({
+        kind: 'brief',
+        tabId: tab.tabId,
+        briefId: tab.briefId,
+      });
+    } else if (tab.kind === 'web' && (tab.url || tab.initialUrl)) {
+      frozenReaderDoc.value = null;
+      openPage({
+        kind: 'web',
+        tabId: tab.tabId,
+        webUrl: tab.url || tab.initialUrl,
+        webTitle: tab.title,
+      });
+    }
+  }
+
+  function markHomeScopeAllRead(): void {
+    const scopeDocs = docs.value.filter(
+      (d) =>
+        !d.isInbox &&
+        (!activeContainerCode.value || d.containerCode === activeContainerCode.value) &&
+        d.readStatus === 'unread',
+    );
+    void markDocsReadBatch(scopeDocs);
+  }
+
+  function selectFocusTab(tabId: string): void {
+    const scrollTop =
+      currentPage.value?.kind === 'document' ? workspaceElRef.value?.scrollTop : undefined;
+    const next = readerTabs.selectTab(tabId, scrollTop);
+    if (next) syncFocusPageWithTab(next);
+  }
+
+  function closeFocusTab(tabId: string): void {
+    const next = readerTabs.closeTab(tabId);
+    syncFocusPageWithTab(next);
+  }
+
+  function closeOtherFocusTabs(keepTabId: string): void {
+    const next = readerTabs.closeOtherTabs(keepTabId);
+    syncFocusPageWithTab(next);
+  }
+
+  function closeAllFocusTabs(): void {
+    readerTabs.closeAllTabs();
+    syncFocusPageWithTab(null);
+  }
+
+  function stepFocusTabBack(): boolean {
+    const scrollTop =
+      currentPage.value?.kind === 'document' ? workspaceElRef.value?.scrollTop : undefined;
+    const next = readerTabs.stepBack(scrollTop);
+    if (!next) return false;
+    if (currentPage.value) syncFocusPageWithTab(next);
+    return true;
+  }
+
+  function stepFocusTabForward(): boolean {
+    const scrollTop =
+      currentPage.value?.kind === 'document' ? workspaceElRef.value?.scrollTop : undefined;
+    const next = readerTabs.stepForward(scrollTop);
+    if (!next) return false;
+    if (currentPage.value) syncFocusPageWithTab(next);
+    return true;
+  }
+
+  watch(docs, () => {
+    readerTabs.syncRenamedOrUpdatedDocs();
+  });
+
   function resetTransientWorkspaceUiState(): void {
     closeSearch();
     pageStack.value = [];
+    readerTabs.resetAllTabState();
     resetFileFilters();
     resetFavoriteDrafts();
     selectedTaskId.value = null;
@@ -627,6 +747,18 @@ export function useWorkbench() {
     loadPersonalMemory,
     refreshFavorites: () => favorites.refresh(),
     loadDreamState,
+    onOpenBriefEntry: (briefId: string) => {
+      const targetBrief = briefs.value.find((b) => b.briefId === briefId);
+      if (targetBrief) {
+        const scrollTop =
+          currentPage.value?.kind === 'document' ? workspaceElRef.value?.scrollTop : undefined;
+        readerTabs.openBriefTab(targetBrief, { currentScrollTop: scrollTop });
+      }
+    },
+    canStepTabBack: () => Boolean(isImmersiveReading.value && readerTabs.canStepBack.value),
+    canStepTabForward: () => Boolean(isImmersiveReading.value && readerTabs.canStepForward.value),
+    stepTabBack: stepFocusTabBack,
+    stepTabForward: stepFocusTabForward,
     hasUnsavedDraft: (kind: ModalKind) => {
       if (kind === 'quick') {
         return (
@@ -688,6 +820,13 @@ export function useWorkbench() {
           switchPrimaryView('tasks', taskId);
         }),
       );
+      if (window.oneark.events.onOpenWebTab) {
+        cleanups.push(
+          window.oneark.events.onOpenWebTab(({ url, title }) => {
+            if (url) void openExternalUrl(url, title);
+          }),
+        );
+      }
     }
     window.addEventListener('keydown', onGlobalKeydown);
     window.addEventListener('pointerdown', onGlobalPointerDown);
@@ -758,11 +897,15 @@ export function useWorkbench() {
     openDocExternally,
     revealDocInFinder,
     setDocReadState,
+    markDocsReadBatch,
     handleRescan,
     handleTestNotification,
     handleOpenNotificationSettings,
     openModal,
     openExternalUrl,
+    openSystemExternalUrl,
+    readerTabs,
+    syncFocusPageWithTab,
     handleChooseRealVault,
     handleSwitchToDemo,
     deletedTodos,
@@ -853,6 +996,7 @@ export function useWorkbench() {
       openDoc,
       openDocById,
       markDocUnread,
+      markHomeScopeAllRead,
       handleRescan,
       openModal,
       searchOpen,
@@ -898,6 +1042,15 @@ export function useWorkbench() {
       handleSearchKeydown,
     },
     focusView: {
+      readerTabs,
+      selectFocusTab,
+      closeFocusTab,
+      closeOtherFocusTabs,
+      closeAllFocusTabs,
+      stepFocusTabBack,
+      stepFocusTabForward,
+      openSystemExternalUrl,
+      showNotice,
       favorites,
       workspace,
       SKIP_REASON_CODES,
