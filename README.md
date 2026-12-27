@@ -10,6 +10,19 @@
 
 ---
 
+## 📦 安装包直接下载（macOS & Windows 开箱即用）
+
+无需配置本地 Node.js 编译环境，直接前往 **[GitHub Releases 最新正式版](https://github.com/wjw66/oneark/releases/latest)** 下载对应系统的预编译包：
+
+| 操作系统 | 推荐新手 / AI 自动开箱（含客户端 + 5 套协作 Skills + 说明书与提示词库） | 仅桌面客户端（适合覆盖升级） |
+|---|---|---|
+| **macOS（Apple Silicon M1–M4）** | [`OneArk-macOS-arm64-v0.4.1-AgentKit.zip`](https://github.com/wjw66/oneark/releases/download/v0.4.1/OneArk-macOS-arm64-v0.4.1-AgentKit.zip) | [`OneArk-macOS-arm64-v0.4.1.dmg`](https://github.com/wjw66/oneark/releases/download/v0.4.1/OneArk-macOS-arm64-v0.4.1.dmg) |
+| **Windows 10 / 11（64 位 x64）** | [`OneArk-Windows-x64-v0.4.1-AgentKit.zip`](https://github.com/wjw66/oneark/releases/download/v0.4.1/OneArk-Windows-x64-v0.4.1-AgentKit.zip) | [`OneArk-Windows-x64-v0.4.1.zip`](https://github.com/wjw66/oneark/releases/download/v0.4.1/OneArk-Windows-x64-v0.4.1.zip) |
+
+> **零门槛启动**：下载 `*-AgentKit.zip` 解压后，用任意本地 AI 工具（WorkBuddy / Claude Code / Codex / Cursor 等）打开解压目录，让它阅读 `00-从这里开始-交给Agent即可.md` 与 `AGENTS.md`，即可自动完成安装、对话式建库、桌面端挂载与定时整理配置。
+
+---
+
 ## 它解决什么问题？
 
 | 常见个人知识与 AI 协作痛点 | OneArk 的解法 |
@@ -86,8 +99,14 @@ pnpm test
 pnpm run test:window
 node tests/smoke/desktop-restart.cjs
 
-# 构建 Windows x64 便携包（输出 dist/OneArk-win32-x64.zip）
-pnpm run package:windows
+# 构建 macOS Apple Silicon DMG + Agent 开箱即用包（macOS 主机执行）
+pnpm run package:macos-kit
+
+# 构建 Windows x64 便携包 + Agent 开箱即用包（macOS / Windows 均可执行）
+pnpm run package:windows-kit
+
+# 将本地编译好的 macOS + Windows 双端正式包直推并发布至 GitHub Releases
+pnpm run release:push
 ```
 
 完整功能用法、**全部可直接复制粘贴的 Agent 提示词**、CLI 命令契约以及面向下一个 Agent 的四层架构说明，请直接阅读 **[docs/USER-AND-AGENT-GUIDE.md](docs/USER-AND-AGENT-GUIDE.md)**。

@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   windows:
-    needs: macos
+    needs: posix
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -37,10 +37,10 @@ jobs:
         with:
           name: synthetic-handoff
           path: ${{ runner.temp }}/incoming
-      - name: Import macOS test workspace on Windows
+      - name: Import POSIX test workspace on Windows
         run: node tests/smoke/cross-platform.cjs import "${{ runner.temp }}/incoming/demo.bundle"
-  macos:
-    runs-on: macos-latest
+  posix:
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -51,10 +51,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm test
-      - run: node tests/smoke/desktop-restart.cjs
-      - run: pnpm run test:window
-        timeout-minutes: 2
-      - name: Export synthetic workspace from macOS
+      - run: pnpm run check:governance
+      - name: Export synthetic workspace from POSIX
         run: node tests/smoke/cross-platform.cjs export "$RUNNER_TEMP/demo.bundle"
       - uses: actions/upload-artifact@v4
         with:

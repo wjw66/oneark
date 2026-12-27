@@ -1,0 +1,91 @@
+name: Publish Pushed Release Packages
+
+on:
+  push:
+    branches:
+      - 'release-upload/**'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-packages:
+    name: Reassemble, Verify SHA-256 & Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reassemble packages and verify SHA-256 checksums
+        id: reassemble
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const crypto = require("node:crypto");
+
+            const manifest = JSON.parse(fs.readFileSync("payload/manifest.json", "utf8"));
+            if (!manifest.tag || !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(manifest.tag)) {
+              throw new Error(`Invalid tag in manifest: ${manifest.tag}`);
+            }
+
+            fs.mkdirSync("release-assets", { recursive: true });
+
+            for (const entry of manifest.files) {
+              const outPath = path.join("release-assets", entry.name);
+              const outFd = fs.openSync(outPath, "w");
+              const hash = crypto.createHash("sha256");
+              let written = 0;
+
+              for (const partName of entry.parts) {
+                const partPath = path.join("payload/chunks", partName);
+                const buf = fs.readFileSync(partPath);
+                fs.writeSync(outFd, buf);
+                hash.update(buf);
+                written += buf.length;
+              }
+              fs.closeSync(outFd);
+
+              const digest = hash.digest("hex");
+              if (written !== entry.size) {
+                throw new Error(`Size mismatch for ${entry.name}: expected ${entry.size}, got ${written}`);
+              }
+              if (digest !== entry.sha256) {
+                throw new Error(`SHA-256 mismatch for ${entry.name}: expected ${entry.sha256}, got ${digest}`);
+              }
+              console.log(`VERIFIED ${entry.name} (${written} bytes, sha256=${digest})`);
+            }
+
+            fs.copyFileSync("payload/SHA256SUMS.txt", path.join("release-assets", "SHA256SUMS.txt"));
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `tag=${manifest.tag}\n`);
+            fs.appendFileSync(out, `release_name=${manifest.releaseName || ("OneArk " + manifest.tag)}\n`);
+          '
+          cd release-assets
+          sha256sum -c SHA256SUMS.txt
+          ls -lh
+
+      - name: Create or Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.reassemble.outputs.tag }}
+          target_commitish: main
+          name: ${{ steps.reassemble.outputs.release_name }}
+          body_path: payload/RELEASE_NOTES.md
+          draft: false
+          prerelease: false
+          overwrite_files: true
+          files: |
+            release-assets/*
+
+      - name: Clean up temporary release-upload staging branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH_PATH=$(node -e 'process.stdout.write(process.env.GITHUB_REF_NAME.split("/").map(encodeURIComponent).join("/"))')
+          curl -fsSL -X DELETE \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/refs/heads/${BRANCH_PATH}" || true
+          echo "Cleaned temporary staging branch ${GITHUB_REF_NAME}"

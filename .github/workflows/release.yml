@@ -1,9 +1,6 @@
-name: Build & Publish macOS + Windows Release
+name: Cloud Build & Publish Release (Manual Fallback)
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       tag_name:
