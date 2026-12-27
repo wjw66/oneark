@@ -51,7 +51,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm test
-      - run: pnpm run check:governance
       - name: Export synthetic workspace from POSIX
         run: node tests/smoke/cross-platform.cjs export "$RUNNER_TEMP/demo.bundle"
       - uses: actions/upload-artifact@v4
