@@ -119,9 +119,12 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   server.listen(18765, '127.0.0.1', async () => {
     const address = 'http://127.0.0.1:18765/'
     console.log('请打开 ' + address + '  使用结束后按 Control+C 停止服务。')
-    if (process.argv.includes('--open') && process.platform === 'darwin') {
+    if (process.argv.includes('--open') && ['darwin', 'win32'].includes(process.platform)) {
       const { execFile } = await import('node:child_process')
-      execFile('/usr/bin/open', [address], error => {
+      const [command, ...args] = process.platform === 'win32'
+        ? [process.env.ComSpec || 'cmd.exe', '/d', '/c', 'start', address]
+        : ['/usr/bin/open', address]
+      execFile(command, args, { windowsHide: true }, error => {
         if (error) console.log('请手动打开上方地址。')
       })
     }

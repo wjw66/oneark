@@ -114,7 +114,7 @@ footer a{margin-right:12px}
     <h2>第一次使用</h2>
     <ol>
       <li><b>准备账号。</b>确认已开通对应服务，并检查试用次数或资源包余量。两种核验可任选一种，人像核验无需预先调用二要素接口。</li>
-      <li><b>打开程序。</b>Mac 上双击「启动核验.command」。也可以在程序目录运行 <code>node server.mjs</code>，打开 <a href="http://127.0.0.1:18765/" rel="noreferrer">本机核验页面</a>。需要 Node.js 20 或更高版本，无需安装依赖。不要直接双击 index.html。</li>
+      <li><b>打开程序。</b>先安装 <a href="https://nodejs.org/" rel="noreferrer" target="_blank">Node.js</a> 20 或更高版本，完整解压程序包。Windows 上双击「启动核验.bat」，Mac 上双击「启动核验.command」。使用时请保持启动窗口开启。若浏览器未自动打开，请用 Edge 或 Chrome 访问 <a href="http://127.0.0.1:18765/" rel="noreferrer">http://127.0.0.1:18765/</a>。也可以在程序目录运行 <code>node server.mjs</code> 启动服务。</li>
       <li><b>获取令牌。</b>在已登录的浏览器打开<a href="https://open.ezviz.com/console/application.html" rel="noreferrer" target="_blank">账号中心 → 应用信息</a>。若页面提供 accessToken，复制到「访问令牌」。若只看到应用凭据，展开「没有令牌？」填写同一应用的 AppKey 和 AppSecret，点击「获取令牌」。如需验证身份，请在官方页面完成。</li>
       <li><b>核对业务码，填写本人姓名和 18 位身份证号。</b>二要素核验可直接点击左侧按钮。人像核验请允许摄像头访问，在光线均匀处正视镜头，拍照后检查画面，必要时重拍。拍照时不会上传。</li>
       <li><b>确认提交，查看结果。</b>可能消耗额度，超时请先核实调用情况再重试。结束后点「清空资料」并关闭页面，在启动窗口按 Control+C 停止服务。</li>
