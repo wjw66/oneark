@@ -1,7 +1,7 @@
 # OneArk（方舟计划）· macOS Apple Silicon 开箱即用包
 
 > **适用设备**：Apple M 系列芯片 Mac（M1 / M2 / M3 / M4，`arm64` 原生构建）  
-> **版本基线**：v0.4.1（内置完整桌面端 + 多标签阅读与内置网页 + 免 Node 命令行引擎 + 5 套建库与写作 Skills + 全套说明书）
+> **版本基线**：v0.4.2（内置完整桌面端 + 多标签阅读与内置网页 + 免 Node 命令行引擎 + 5 套建库与写作 Skills + 全套说明书）
 
 ---
 
@@ -41,7 +41,7 @@ Agent 读完本目录下的 [AGENTS.md](AGENTS.md) 后，就会一步步与你�
 ## 本开箱包目录清单
 
 ```text
-OneArk-macOS-arm64-v0.4.1/
+OneArk-macOS-arm64-v0.4.2/
 ├── 00-从这里开始-交给Agent即可.md           # 本文件：开箱总导航
 ├── AGENTS.md                               # 给 AI Agent 的全自动安装、建库、挂载与配置执行手册
 ├── CLAUDE.md                               # Claude Code 自动识别兼容入口

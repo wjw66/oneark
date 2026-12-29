@@ -13,8 +13,10 @@ export function useFavorites(
 ) {
   const state = ref<FavoriteSnapshot | null>(null);
   const saving = ref(false);
+  const checkingIds = ref<string[]>([]);
   const error = ref('');
-  const canWrite = computed(() => Boolean(state.value && workspace.value && !workspace.value.readOnly && !saving.value));
+  const canWrite = computed(() => Boolean(state.value && workspace.value && !workspace.value.readOnly));
+  const isCheckingLink = (id: string) => checkingIds.value.includes(id);
   const en = () => locale.value === 'en-US';
   const workspaceId = () => workspace.value?.workspaceId;
   let request = 0;
@@ -40,13 +42,14 @@ export function useFavorites(
     state.value = null;
     error.value = '';
     saving.value = false;
+    checkingIds.value = [];
     void refresh();
   }, { immediate: true });
 
   async function modify(action: (snapshot: FavoriteSnapshot, bridge: NonNullable<Window['oneark']>['favorites']) =>
     Promise<ApiResponse<FavoriteSnapshot>>): Promise<boolean> {
     const bridge = window.oneark?.favorites;
-    if (!bridge || !canWrite.value || !state.value) return false;
+    if (!bridge || !canWrite.value || saving.value || !state.value) return false;
     const generation = ++request;
     const draft: FavoriteSnapshot = JSON.parse(JSON.stringify(state.value));
     saving.value = true;
@@ -76,8 +79,28 @@ export function useFavorites(
     });
   }
 
-  function checkLink(id: string): Promise<boolean> {
-    return modify((draft, bridge) => bridge.checkLink(id, draft.revision));
+  async function checkLink(id: string): Promise<boolean> {
+    const bridge = window.oneark?.favorites;
+    const wsId = workspaceId();
+    if (!bridge || !wsId || !canWrite.value || !state.value || isCheckingLink(id)) return false;
+    checkingIds.value = [...checkingIds.value, id];
+    const rev = state.value.revision;
+    try {
+      const result = await bridge.checkLink(id, rev);
+      if (wsId !== workspaceId()) return false;
+      if (!result.isSuccess || !result.data) throw new Error(result.errorMsg);
+      state.value = result.data;
+      error.value = '';
+      return true;
+    } catch (cause) {
+      if (wsId !== workspaceId()) return false;
+      const msg = cause instanceof Error ? cause.message : en() ? 'Could not check link.' : '无法检查网址';
+      error.value = msg;
+      notify(msg, { tone: 'error' });
+      return false;
+    } finally {
+      checkingIds.value = checkingIds.value.filter((item) => item !== id);
+    }
   }
 
   async function saveLink(raw: string, title: string, folderId: string | null): Promise<boolean> {
@@ -114,5 +137,5 @@ export function useFavorites(
     }
   }
 
-  return { state, canWrite, saving, error, refresh, save, saveLink, toggleDocument, checkLink };
+  return { state, canWrite, saving, isCheckingLink, error, refresh, save, saveLink, toggleDocument, checkLink };
 }

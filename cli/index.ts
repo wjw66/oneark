@@ -85,6 +85,7 @@ function main() {
   const file = path.join(root, '.ark', 'data.db');
   if (fs.realpathSync(file) !== file) throw Error('Workspace path mismatch');
   const read = new DatabaseSync(file, { readOnly: true });
+  read.exec('PRAGMA busy_timeout = 5000');
   let workspaceId;
   try {
     const version = checkVersion(read);

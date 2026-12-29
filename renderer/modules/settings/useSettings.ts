@@ -1,5 +1,20 @@
-import { type Ref } from 'vue';
-import type { AppStatePayload, ExternalEditor, LocaleCode, WorkbenchSnapshot } from '../../../contracts';
+import { ref, type Ref } from 'vue';
+import type {
+  AppStatePayload,
+  ExternalEditor,
+  LocaleCode,
+  UiSnapshotInfo,
+  WorkbenchSnapshot,
+} from '../../../contracts';
+
+export type SettingsActionKind =
+  | null
+  | 'resetDemo'
+  | 'backup'
+  | 'rebuildIndex'
+  | 'uiSnapshot'
+  | 'uiRollback'
+  | 'uiReset';
 
 interface Options {
   locale: Readonly<Ref<LocaleCode>>;
@@ -9,7 +24,7 @@ interface Options {
   ) => void;
   tr: (key: string, params?: Record<string, string | number>) => string;
   loadAll: () => Promise<void>;
-  busy: Ref<boolean>;
+  snapshots: Ref<UiSnapshotInfo[]>;
   snapshot: Ref<WorkbenchSnapshot | null>;
   appState: Ref<AppStatePayload | null>;
   displayNameDraft: Ref<string>;
@@ -21,9 +36,8 @@ interface Options {
 export function useSettings({
   locale,
   showNotice,
-  tr,
   loadAll,
-  busy,
+  snapshots,
   snapshot,
   appState,
   displayNameDraft,
@@ -31,9 +45,19 @@ export function useSettings({
   resetTransientWorkspaceUiState,
   formatBytes,
 }: Options) {
+  const settingsAction = ref<SettingsActionKind>(null);
+
+  async function refreshUiSnapshots(): Promise<void> {
+    if (!window.oneark) return;
+    const res = await window.oneark.ui.listSnapshots();
+    if (res.isSuccess && res.data) {
+      snapshots.value = res.data;
+    }
+  }
+
   async function handleResetDemo(): Promise<void> {
-    if (!window.oneark || busy.value) return;
-    busy.value = true;
+    if (!window.oneark || settingsAction.value) return;
+    settingsAction.value = 'resetDemo';
     try {
       const res = await window.oneark.workbench.resetDemo();
       if (!res.isSuccess) {
@@ -44,33 +68,36 @@ export function useSettings({
       await loadAll();
       showNotice(locale.value === 'en-US' ? 'Demo data reset' : '演示数据已还原为初始状态');
     } finally {
-      busy.value = false;
+      settingsAction.value = null;
     }
   }
 
   async function handleBackupData(): Promise<void> {
-    if (!window.oneark || busy.value) return;
-    busy.value = true;
+    if (!window.oneark || settingsAction.value) return;
+    settingsAction.value = 'backup';
     try {
       const res = await window.oneark.workspace.backupDataDb();
       if (!res.isSuccess || !res.data) {
         showNotice(res.errorMsg || 'Backup failed', { tone: 'error' });
         return;
       }
-      await loadAll();
+      const stateRes = await window.oneark.app.getState();
+      if (stateRes.isSuccess && stateRes.data) {
+        appState.value = stateRes.data;
+      }
       showNotice(
         locale.value === 'en-US'
           ? `Business DB backed up (${formatBytes(res.data.sizeBytes)})`
           : `业务库在线备份成功（${formatBytes(res.data.sizeBytes)}）并校验通过`,
       );
     } finally {
-      busy.value = false;
+      settingsAction.value = null;
     }
   }
 
   async function handleRebuildIndex(): Promise<void> {
-    if (!window.oneark || busy.value) return;
-    busy.value = true;
+    if (!window.oneark || settingsAction.value) return;
+    settingsAction.value = 'rebuildIndex';
     try {
       const res = await window.oneark.workspace.rebuildIndex();
       if (!res.isSuccess || !res.data) {
@@ -84,40 +111,50 @@ export function useSettings({
           : `检索索引库已重建（${res.data.elapsedMs} ms），业务库未受影响`,
       );
     } finally {
-      busy.value = false;
+      settingsAction.value = null;
     }
   }
 
   async function handleCreateUiSnapshot(): Promise<void> {
-    if (!window.oneark || busy.value) return;
-    busy.value = true;
+    if (!window.oneark || settingsAction.value) return;
+    settingsAction.value = 'uiSnapshot';
     try {
       const res = await window.oneark.ui.snapshot('workbench-manual');
       if (!res.isSuccess || !res.data) {
         showNotice(res.errorMsg || 'Snapshot failed', { tone: 'error' });
         return;
       }
-      await loadAll();
+      await refreshUiSnapshots();
       showNotice(
         locale.value === 'en-US'
           ? `Saved UI snapshot ${res.data.snapshotId}`
           : `已保存界面快照 ${res.data.snapshotId}`,
       );
     } finally {
-      busy.value = false;
+      settingsAction.value = null;
     }
   }
 
   async function handleRollbackSnapshot(id: string): Promise<void> {
-    if (!window.oneark || busy.value) return;
-    const res = await window.oneark.ui.rollback(id);
-    if (!res.isSuccess) showNotice(res.errorMsg || 'Rollback failed', { tone: 'error' });
+    if (!window.oneark || settingsAction.value) return;
+    settingsAction.value = 'uiRollback';
+    try {
+      const res = await window.oneark.ui.rollback(id);
+      if (!res.isSuccess) showNotice(res.errorMsg || 'Rollback failed', { tone: 'error' });
+    } finally {
+      settingsAction.value = null;
+    }
   }
 
   async function handleResetFactory(): Promise<void> {
-    if (!window.oneark || busy.value) return;
-    const res = await window.oneark.ui.resetFactory();
-    if (!res.isSuccess) showNotice(res.errorMsg || 'Reset failed', { tone: 'error' });
+    if (!window.oneark || settingsAction.value) return;
+    settingsAction.value = 'uiReset';
+    try {
+      const res = await window.oneark.ui.resetFactory();
+      if (!res.isSuccess) showNotice(res.errorMsg || 'Reset failed', { tone: 'error' });
+    } finally {
+      settingsAction.value = null;
+    }
   }
 
   async function handleUpdatePref(patch: {
@@ -146,6 +183,8 @@ export function useSettings({
     await handleUpdatePref({ displayName: clean });
   }
   return {
+    settingsAction,
+    refreshUiSnapshots,
     handleResetDemo,
     handleBackupData,
     handleRebuildIndex,

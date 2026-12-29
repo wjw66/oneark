@@ -194,3 +194,61 @@ test('exportGitState strips disk-backed assets.body cache from workspace.snapsho
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test('Audit P0-2: exportGitState succeeds when raw .ark/data.db exceeds 100 MB due to disk assets.body cache and compacts snapshot under 2 MB', () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-git-100mb-'));
+  const vault = path.join(root, '大资料库');
+  fs.mkdirSync(vault, { recursive: true });
+  fs.writeFileSync(path.join(vault, 'note.md'), '# 标题\n正文小文件\n', 'utf8');
+
+  const store = new WorkspaceStore();
+  try {
+    store.open(vault);
+    const todo = store.createTodo({ title: '百兆库同步保留待办' });
+    store.close();
+
+    // Inflate disk-backed assets.body in .ark/data.db past 104 MB (simulating thousands of long HTML/MD reports)
+    const dbPath = path.join(vault, '.ark/data.db');
+    const db = new DatabaseSync(dbPath);
+    try {
+      const chunk = 'X'.repeat(8 * 1024 * 1024); // 8 MB per row x 14 rows = 112 MB
+      const ins = db.prepare(
+        `INSERT INTO assets(
+           asset_id, rel_path, title, container_code, container_label, semantic_role,
+           file_type_code, size_bytes, mtime_ms, fs_ino, fingerprint, body, is_inbox, is_missing,
+           sort_order, first_seen_at, last_seen_at
+         ) VALUES (?, ?, ?, 'root', '', 'root', 'html', ?, 1700000000000, '', 'fp_big', ?, 0, 0, 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+      );
+      db.exec('BEGIN IMMEDIATE');
+      for (let i = 0; i < 14; i++) {
+        ins.run(`ast_big_${i}`, `reports/big-${i}.html`, `Big Report ${i}`, chunk.length, chunk);
+      }
+      db.exec('COMMIT');
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } finally {
+      db.close();
+    }
+
+    const rawDbBytes = fs.statSync(dbPath).size;
+    assert.ok(rawDbBytes > 105 * 1024 * 1024, `Expected raw data.db > 105 MB, got ${rawDbBytes}`);
+
+    const exported = exportGitState(vault);
+    assert.equal(exported.changed, true);
+    const snapshotBytes = fs.statSync(path.join(vault, '.oneark-state/workspace.snapshot')).size;
+    assert.ok(snapshotBytes < 2 * 1024 * 1024, `Expected compacted snapshot < 2 MB, got ${snapshotBytes}`);
+
+    // Verify importing the compacted snapshot into a second vault preserves tasks & hydrates disk body on openInBackground
+    const vaultB = path.join(root, '大资料库副本');
+    fs.mkdirSync(vaultB, { recursive: true });
+    fs.writeFileSync(path.join(vaultB, 'note.md'), '# 标题\n正文小文件_HYDRATED_ANCHOR\n', 'utf8');
+    copySnapshot(vault, vaultB);
+    assert.equal(importGitState(vaultB).changed, true);
+    store.open(vaultB);
+    assert.ok(store.getWorkbenchSnapshot(false).todos.some((t) => t.taskId === todo.taskId));
+    assert.equal(store.searchWorkbench('HYDRATED_ANCHOR').docs.length, 1);
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

@@ -33,7 +33,7 @@ const emit = defineEmits<{
   'open-review': [reviewId: string];
   'convert-todo': [doc: WorkbenchDoc];
   'update-digest': [digestId: string, status: 'pending_review' | 'digested' | 'dismissed'];
-  'captured': [];
+  'captured': [docs: WorkbenchDoc[]];
   'refresh': [];
   notify: [text: string, tone?: 'info' | 'error'];
 }>();
@@ -182,8 +182,9 @@ async function submitCapture(): Promise<void> {
       errorText.value = res.errorMsg || (en.value ? 'Failed to save capture' : '保存失败，草稿已保留');
       return;
     }
+    saving.value = false;
     clearComposer();
-    emit('captured');
+    emit('captured', res.data.docs);
     emit(
       'notify',
       en.value ? 'Saved to Quick Notes' : '已存入随手记',

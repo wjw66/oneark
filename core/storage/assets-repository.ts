@@ -31,7 +31,9 @@ export class AssetRepository {
     const rows = this.db
       .prepare(
         `SELECT asset_id, rel_path, title, container_code, container_label, semantic_role,
-                file_type_code, size_bytes, mtime_ms, fs_ino, fingerprint, '' AS body, is_inbox, is_missing,
+                file_type_code, size_bytes, mtime_ms, fs_ino, fingerprint, '' AS body,
+                CASE WHEN length(body) > 0 THEN 1 ELSE 0 END AS has_body,
+                is_inbox, is_missing,
                 first_seen_at, last_seen_at, display_time_hint
          FROM assets
          ${includeInbox ? '' : 'WHERE is_inbox = 0'}`,
@@ -49,6 +51,7 @@ export class AssetRepository {
       fs_ino: string;
       fingerprint: string;
       body: string;
+      has_body: number;
       is_inbox: number;
       is_missing: number;
       first_seen_at: string;
@@ -69,6 +72,7 @@ export class AssetRepository {
       fsIno: r.fs_ino || '',
       fingerprint: r.fingerprint,
       body: r.body,
+      hasBody: r.has_body === 1,
       isInbox: r.is_inbox === 1,
       isMissing: r.is_missing === 1,
       firstSeenAt: r.first_seen_at,
@@ -135,7 +139,7 @@ export class AssetRepository {
            mtime_ms = excluded.mtime_ms,
            fs_ino = excluded.fs_ino,
            fingerprint = excluded.fingerprint,
-           body = excluded.body,
+           body = CASE WHEN excluded.body = '' AND excluded.size_bytes > 0 AND assets.body != '' THEN assets.body ELSE excluded.body END,
            is_missing = 0,
            first_seen_at = excluded.first_seen_at,
            last_seen_at = excluded.last_seen_at`,
@@ -214,6 +218,14 @@ export class AssetRepository {
       )
       .all() as { code: string; total: number; unread: number }[];
     return new Map(rows.map((r) => [r.code, r]));
+  }
+
+  countActiveAssets(): number {
+    this.owner.ensureOpen();
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS c FROM assets WHERE is_missing = 0')
+      .get() as { c?: number } | undefined;
+    return Number(row?.c ?? 0);
   }
 
   listDocs(includeBody = true, assetIds?: string[], personalOnly = false, htmlOnly = false): WorkbenchDoc[] {
@@ -370,6 +382,7 @@ export class AssetRepository {
       sizeBytes: Number(row.size_bytes),
       body: row.body,
       isInbox: row.is_inbox === 1,
+      capturePreview: row.is_inbox === 1 && row.body ? row.body.slice(0, 4096) : undefined,
       captureKind: (row.capture_kind || '') as QuickCaptureKind | '',
       captureUrl: row.capture_url || '',
       displayTimeHint: row.display_time_hint ?? undefined,
@@ -405,49 +418,48 @@ export class AssetRepository {
       input.fingerprint ||
       crypto.createHash('sha256').update(`${input.relPath}:${input.sizeBytes}:${input.body}`).digest('hex');
 
-    const minOrderRow = this.db.prepare('SELECT COALESCE(MIN(sort_order), 10) AS m FROM assets').get() as {
-      m?: number;
-    };
-    const sortOrder = Number(minOrderRow?.m ?? 10) - 1;
-
-    this.db.exec('BEGIN');
     try {
-      this.db
-        .prepare(
-          `INSERT INTO assets(
-             asset_id, rel_path, title, container_code, container_label, semantic_role,
-             file_type_code, size_bytes, mtime_ms, fingerprint, body, is_inbox, is_missing,
-             capture_request_id, capture_kind, capture_url,
-             sort_order, first_seen_at, last_seen_at, display_time_hint
-           ) VALUES (?, ?, ?, 'inbox', '', 'inbox', ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, NULL)`,
-        )
-        .run(
-          assetId,
-          input.relPath,
-          title,
-          input.fileTypeCode,
-          input.sizeBytes,
-          input.mtimeMs,
-          fingerprint,
-          input.body,
-          cleanReqId,
-          input.kind,
-          captureUrl,
-          sortOrder,
-          now,
-          now,
-        );
+      this.owner.transaction(() => {
+        const minOrderRow = this.db.prepare('SELECT COALESCE(MIN(sort_order), 10) AS m FROM assets').get() as {
+          m?: number;
+        };
+        const sortOrder = Number(minOrderRow?.m ?? 10) - 1;
 
-      this.upsertAssetState({ assetId, readStatus: 'unread' });
-      this.owner.appendActivity({
-        actor: 'user',
-        action: 'create_quick_capture',
-        targetId: assetId,
-        payload: { title, kind: input.kind, requestId: cleanReqId, captureUrl },
+        this.db
+          .prepare(
+            `INSERT INTO assets(
+               asset_id, rel_path, title, container_code, container_label, semantic_role,
+               file_type_code, size_bytes, mtime_ms, fingerprint, body, is_inbox, is_missing,
+               capture_request_id, capture_kind, capture_url,
+               sort_order, first_seen_at, last_seen_at, display_time_hint
+             ) VALUES (?, ?, ?, 'inbox', '', 'inbox', ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, NULL)`,
+          )
+          .run(
+            assetId,
+            input.relPath,
+            title,
+            input.fileTypeCode,
+            input.sizeBytes,
+            input.mtimeMs,
+            fingerprint,
+            input.body,
+            cleanReqId,
+            input.kind,
+            captureUrl,
+            sortOrder,
+            now,
+            now,
+          );
+
+        this.upsertAssetState({ assetId, readStatus: 'unread' });
+        this.owner.appendActivity({
+          actor: 'user',
+          action: 'create_quick_capture',
+          targetId: assetId,
+          payload: { title, kind: input.kind, requestId: cleanReqId, captureUrl },
+        });
       });
-      this.db.exec('COMMIT');
     } catch (err) {
-      this.db.exec('ROLLBACK');
       if (cleanReqId) {
         const existing = this.findDocByCaptureRequestId(cleanReqId);
         if (existing) {
@@ -473,6 +485,7 @@ export class AssetRepository {
         sizeBytes: input.sizeBytes,
         body: input.body,
         isInbox: true,
+        capturePreview: input.body ? input.body.slice(0, 4096) : undefined,
         captureKind: input.kind,
         captureUrl,
       },
@@ -545,7 +558,7 @@ export class AssetRepository {
          SET body = ?, size_bytes = ?, mtime_ms = ?, last_seen_at = ?
          WHERE asset_id = ?`,
       )
-      .run(params.body, params.sizeBytes, Math.round(params.mtimeMs), now, params.assetId);
+      .run(params.body, params.sizeBytes, params.mtimeMs, now, params.assetId);
     this.owner.appendActivity({
       actor: 'user',
       action: 'update_memory_block',

@@ -4,7 +4,7 @@ import { labelContainer, labelSemanticRole, labelSkipReason } from '../../i18n';
 
 import type { useWorkbench } from '../../app/useWorkbench';
 const props = defineProps<{model:ReturnType<typeof useWorkbench>['focusView']}>();
-const {SKIP_REASON_CODES, ROLE_OPTIONS, appState, snapshots, busy, rescanning, notificationStatus, settingsTab, showAllBriefRecs, locale, workspace, isDemo, displayNameDraft, containers, briefs, scanSummary, tr, briefSourceDirs, recommendedBriefDirs, todayBriefs, formatBytes, handleRescan, handleSetContainerRole, handleTestNotification, handleOpenNotificationSettings, handleChooseRealVault, handleSwitchToDemo, handleChooseBriefDir, handleAddBriefDir, handleRemoveBriefDir, handleCopyBriefAgentGuide, handleResetDemo, handleBackupData, handleRebuildIndex, handleCreateUiSnapshot, handleRollbackSnapshot, handleResetFactory, handleUpdatePref, handleSaveDisplayName} = props.model;
+const {SKIP_REASON_CODES, ROLE_OPTIONS, appState, snapshots, busy, settingsAction, rescanning, notificationStatus, settingsTab, showAllBriefRecs, locale, workspace, isDemo, displayNameDraft, containers, briefs, scanSummary, tr, briefSourceDirs, recommendedBriefDirs, todayBriefs, formatBytes, handleRescan, handleSetContainerRole, handleTestNotification, handleOpenNotificationSettings, handleChooseRealVault, handleSwitchToDemo, handleChooseBriefDir, handleAddBriefDir, handleRemoveBriefDir, handleCopyBriefAgentGuide, handleResetDemo, handleBackupData, handleRebuildIndex, handleCreateUiSnapshot, handleRollbackSnapshot, handleResetFactory, handleUpdatePref, handleSaveDisplayName} = props.model;
 </script>
 
 <template>
@@ -68,7 +68,7 @@ const {SKIP_REASON_CODES, ROLE_OPTIONS, appState, snapshots, busy, rescanning, n
                 <button v-if="!isDemo" class="btn" :disabled="busy" @click="handleSwitchToDemo">
                   {{ tr('settings.switchDemo') }}
                 </button>
-                <button v-else class="btn" :disabled="busy" @click="handleResetDemo">
+                <button v-else class="btn" :disabled="busy || Boolean(settingsAction)" @click="handleResetDemo">
                   {{ tr('settings.resetDemo') }}
                 </button>
               </div>
@@ -292,14 +292,14 @@ const {SKIP_REASON_CODES, ROLE_OPTIONS, appState, snapshots, busy, rescanning, n
                 <b>{{ tr('settings.dataDb') }}</b>
                 <small>{{ formatBytes(workspace.dataDb.sizeBytes) }} · v{{ workspace.dataDb.schemaVersion }} · {{ workspace.dataDb.assetStateCount }} {{ locale === 'en-US' ? 'states' : '条状态' }}</small>
               </span>
-              <button class="btn" :disabled="busy" @click="handleBackupData">{{ tr('settings.backup') }}</button>
+              <button class="btn" :disabled="Boolean(settingsAction)" @click="handleBackupData">{{ tr('settings.backup') }}</button>
             </div>
             <div class="sys-row">
               <span>
                 <b>{{ tr('settings.indexDb') }}</b>
                 <small>{{ formatBytes(workspace.indexDb.sizeBytes) }} · {{ workspace.indexDb.docCount }} {{ locale === 'en-US' ? 'indexed' : '份已索引' }}</small>
               </span>
-              <button class="btn" :disabled="busy" @click="handleRebuildIndex">{{ tr('settings.rebuild') }}</button>
+              <button class="btn" :disabled="Boolean(settingsAction)" @click="handleRebuildIndex">{{ tr('settings.rebuild') }}</button>
             </div>
           </div>
 
@@ -311,8 +311,8 @@ const {SKIP_REASON_CODES, ROLE_OPTIONS, appState, snapshots, busy, rescanning, n
                 <small>{{ snapshots.length }} {{ locale === 'en-US' ? 'snapshots' : '份快照' }}</small>
               </span>
               <div class="flex">
-                <button class="btn" :disabled="busy" @click="handleCreateUiSnapshot">{{ tr('settings.takeSnap') }}</button>
-                <button class="btn danger" :disabled="busy" @click="handleResetFactory">{{ tr('settings.resetFactory') }}</button>
+                <button class="btn" :disabled="Boolean(settingsAction)" @click="handleCreateUiSnapshot">{{ tr('settings.takeSnap') }}</button>
+                <button class="btn danger" :disabled="Boolean(settingsAction)" @click="handleResetFactory">{{ tr('settings.resetFactory') }}</button>
               </div>
             </div>
 
@@ -321,7 +321,7 @@ const {SKIP_REASON_CODES, ROLE_OPTIONS, appState, snapshots, busy, rescanning, n
                 <b>{{ snap.snapshotId }}</b>
                 <small>{{ snap.reason }} · {{ snap.fileCount }} {{ locale === 'en-US' ? 'files' : '份文件' }}</small>
               </span>
-              <button class="btn" :disabled="busy" @click="handleRollbackSnapshot(snap.snapshotId)">{{ tr('settings.rollback') }}</button>
+              <button class="btn" :disabled="Boolean(settingsAction)" @click="handleRollbackSnapshot(snap.snapshotId)">{{ tr('settings.rollback') }}</button>
             </div>
           </div>
         </template>

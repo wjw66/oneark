@@ -31,7 +31,7 @@ export class MemoryService {
     const containers = dataDb.getContainersCache();
     const hasPersonalDir = containers.some((c) => c.semanticRole === 'personal');
     const personalDocs = dataDb
-      .listDocs(true, undefined, true)
+      .listDocs(mode !== 'real', undefined, true)
       .filter((d) => !d.isInbox && d.semanticRole === 'personal');
 
     const sources: MemorySourceDoc[] = personalDocs.map((doc) => {

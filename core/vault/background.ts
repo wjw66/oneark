@@ -2,6 +2,8 @@ import { Worker } from 'node:worker_threads';
 import type { ScanReport, ScanCache } from './scanner';
 import type { PersistedAssetRecord } from '../storage/data-db';
 
+const TEXT_TYPES = new Set(['md', 'txt', 'html', 'note']);
+
 export function scanInBackground(
   root: string,
   entries: PersistedAssetRecord[],
@@ -12,9 +14,11 @@ export function scanInBackground(
   const changed = new Set(paths);
   const previous: ScanCache = new Map();
   for (const entry of entries) {
-    if (!entry.isMissing && !changed.has(entry.relPath)) {
-      const { sizeBytes, mtimeMs, fsIno, fingerprint } = entry;
-      previous.set(entry.relPath, { sizeBytes, mtimeMs, fsIno, fingerprint });
+    const canReuseCachedBody =
+      entry.hasBody !== false || entry.sizeBytes === 0 || !TEXT_TYPES.has(entry.fileTypeCode);
+    if (!entry.isMissing && !changed.has(entry.relPath) && canReuseCachedBody) {
+      const { sizeBytes, mtimeMs, fsIno, fingerprint, firstSeenAt, lastSeenAt } = entry;
+      previous.set(entry.relPath, { sizeBytes, mtimeMs, fsIno, fingerprint, firstSeenAt, lastSeenAt });
     }
   }
   const known =

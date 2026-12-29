@@ -19,6 +19,12 @@ const props = defineProps<{model:ReturnType<typeof useWorkbench>['focusView']}>(
 const {workspace, openSettings, currentPage, externalChangeNotice, readerTocOpen, readerScrollProgress, activeHeadingId, showBackToTop, locale, isDemo, containers, docs, reviews, briefs, artifacts, goalOverview, refreshGoals, selectGoal, isReadOnlyVault, todos, tr, briefPreviewUrl, currentDoc, isHtmlDoc, isPdfDoc, isImageDoc, isFullFrameReader, isImmersiveReading, focusChromeHidden, focusManualHidden, focusChromeScrolled, focusChromeHeight, collapseFocusChromeManually, revealFocusChrome, onFocusIframeLoad, htmlPreviewUrl, mediaPreviewUrl, isMarkdownDoc, openReaderImageLightbox, parsedMarkdownDoc, readerHeadings, showReaderToc, renderedPlainState, renderedMarkdown, readerHitCount, currentBrief, onWorkspaceScroll, scrollToHeading, scrollReaderToTop, onReaderProseClick, docToneClass, artifactToneClass, docMeta, reviewIcon, openPage, popPage, clearReaderHighlight, openDoc, openDocById, openDocExternally, revealDocInFinder, setDocReadState, reloadCurrentReaderDoc, openModal, openExternalUrl, openSystemExternalUrl, readerTabs, selectFocusTab, closeFocusTab, closeOtherFocusTabs, closeAllFocusTabs, stepFocusTabBack, stepFocusTabForward, TIME_RANGE_CODES, ALL_FILES_BATCH, activeContainerCode, activeTimeRange, activeFileType, pageFileLimit, availableFileTypes, hasActiveFileFilter, resetFileFilters, pageFileList, visiblePageFiles, handleOpenBriefExternal} = props.model;
 const focusTabs = computed(() => readerTabs?.tabs.value ?? []);
 const focusWebTabs = computed(() => readerTabs?.webTabs.value ?? []);
+const isFocusReaderContext = computed(
+  () =>
+    currentPage.value?.kind === 'document' ||
+    currentPage.value?.kind === 'brief' ||
+    currentPage.value?.kind === 'web',
+);
 const focusActiveTabId = computed(() => readerTabs?.activeTabId.value ?? null);
 const focusCanBack = computed(() => readerTabs?.canStepBack.value ?? false);
 const focusCanForward = computed(() => readerTabs?.canStepForward.value ?? false);
@@ -276,7 +282,7 @@ async function showHeader() {
       <div
         v-else-if="currentPage.kind === 'document' && currentDoc"
         class="reader-stage"
-        :class="{ wide: isMarkdownDoc && layout.wide }"
+        :class="{ wide: layout.wide }"
       >
         <div
           :ref="props.model.readerBodyRef"
@@ -353,20 +359,13 @@ async function showHeader() {
         ></iframe>
       </div>
 
-      <!-- 内置多标签网页阅读视图（进程与会话沙箱隔离，v-show 保活不丢页面滚动） -->
-      <template v-if="focusWebTabs.length > 0">
-        <WebTabPane
-          v-for="wTab in focusWebTabs"
-          :key="wTab.tabId"
-          :tab="wTab"
-          :active="currentPage.kind === 'web' && focusActiveTabId === wTab.tabId"
-          :locale="locale"
-          :favorites="props.model.favorites"
-          @update-meta="(id, patch) => readerTabs?.updateWebTabMeta(id, patch)"
-          @open-system-browser="(url) => (openSystemExternalUrl ?? openExternalUrl)(url)"
-          @notify="(msg, tone) => props.model.showNotice?.(msg, { tone })"
-        />
-      </template>
+      <!-- 内置网页标签占位分支（保持 v-if / v-else-if 链不断裂，实体 WebTabPane 在底部按阅读上下文单实例保活） -->
+      <div
+        v-else-if="currentPage.kind === 'web'"
+        class="focus-web-placeholder"
+        aria-hidden="true"
+        style="display: none"
+      ></div>
 
       <!-- 历史晨报 -->
       <div v-else-if="currentPage.kind === 'history'" class="workspace-body">
@@ -549,5 +548,20 @@ async function showHeader() {
       </div>
 
       <SettingsView v-else-if="currentPage.kind === 'settings'" :model="props.model"/>
+
+      <!-- 内置多标签网页阅读视图（独立于 v-else-if 链，仅在全屏阅读上下文挂载，LRU 保活上限 4 个） -->
+      <template v-if="isFocusReaderContext && focusWebTabs.length > 0">
+        <WebTabPane
+          v-for="wTab in focusWebTabs"
+          :key="wTab.tabId"
+          :tab="wTab"
+          :active="currentPage.kind === 'web' && focusActiveTabId === wTab.tabId"
+          :locale="locale"
+          :favorites="props.model.favorites"
+          @update-meta="(id, patch) => readerTabs?.updateWebTabMeta(id, patch)"
+          @open-system-browser="(url) => (openSystemExternalUrl ?? openExternalUrl)(url)"
+          @notify="(msg, tone) => props.model.showNotice?.(msg, { tone })"
+        />
+      </template>
     </section>
 </template>

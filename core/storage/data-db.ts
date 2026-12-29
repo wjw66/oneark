@@ -42,6 +42,7 @@ export interface PersistedAssetRecord {
   fsIno: string;
   fingerprint: string;
   body: string;
+  hasBody?: boolean;
   isInbox: boolean;
   isMissing: boolean;
   firstSeenAt: string;
@@ -257,6 +258,9 @@ export class DataDb {
   getContainerCounts() {
     return this.assets.getContainerCounts();
   }
+  countActiveAssets() {
+    return this.assets.countActiveAssets();
+  }
   getContainersCache(...args: Parameters<AssetRepository['getContainersCache']>) {
     return this.assets.getContainersCache(...args);
   }
@@ -324,6 +328,10 @@ export class DataDb {
     if (this.closed) {
       throw new StorageError('DATA_DB_CLOSED', '业务库连接已关闭');
     }
+  }
+
+  isClosed(): boolean {
+    return this.closed;
   }
 
   getMetaValue(key: string): string | null {

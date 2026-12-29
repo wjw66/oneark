@@ -9,6 +9,7 @@ import { checkVersion, DATA_SCHEMA_VERSION } from '../../storage/migrations';
 const snapshotName = 'workspace.snapshot';
 const snapshotRelPath = '.oneark-state/' + snapshotName;
 const limit = 100 * 1024 * 1024;
+const rawLocalMaxBytes = 2 * 1024 * 1024 * 1024;
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 type Marker = { shared: string; local: string };
 
@@ -24,23 +25,77 @@ function dir(dirPath: string) {
   return info;
 }
 
-function read(file: string): Buffer | undefined {
+function readShared(file: string): Buffer | undefined {
   const info = fileStat(file);
   if (!info) return;
   if (info.size >= limit) throw Error('业务库已达到 GitHub 单文件限制，请使用独立备份');
   return fs.readFileSync(file);
 }
 
-function unchanged(file: string, expected: string | undefined): boolean {
-  const latest = read(file);
+function hashLocalFile(file: string): string | undefined {
+  const info = fileStat(file);
+  if (!info) return undefined;
+  if (info.size >= rawLocalMaxBytes) throw Error('本地业务库体积异常超限，请使用独立备份');
+  const fd = fs.openSync(file, 'r');
+  const hash = createHash('sha256');
+  const buf = Buffer.allocUnsafe(64 * 1024);
+  try {
+    let offset = 0;
+    while (offset < info.size) {
+      const n = fs.readSync(fd, buf, 0, buf.length, offset);
+      if (n <= 0) break;
+      hash.update(buf.subarray(0, n));
+      offset += n;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+function unchangedShared(file: string, expected: string | undefined): boolean {
+  const latest = readShared(file);
   return (latest ? digest(latest) : undefined) === expected;
+}
+
+function unchangedLocal(file: string, expected: string | undefined): boolean {
+  return hashLocalFile(file) === expected;
+}
+
+function renameWithRetrySync(src: string, dest: string): void {
+  const maxAttempts = process.platform === 'win32' ? 6 : 1;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.renameSync(src, dest);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (attempt >= maxAttempts || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) {
+        throw err;
+      }
+      const waitUntil = Date.now() + attempt * 20;
+      while (Date.now() < waitUntil) {
+        /* brief synchronous backoff for Windows AV/Search handle release */
+      }
+    }
+  }
 }
 
 function writeAtomic(file: string, data: Buffer | string): void {
   const temp = file + '.' + randomUUID() + '.tmp';
   fs.writeFileSync(temp, data, { flag: 'wx', mode: 0o600 });
   try {
-    fs.renameSync(temp, file);
+    renameWithRetrySync(temp, file);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+function copyFileAtomic(src: string, dest: string): void {
+  const temp = dest + '.' + randomUUID() + '.tmp';
+  fs.copyFileSync(src, temp);
+  try {
+    renameWithRetrySync(temp, dest);
   } finally {
     fs.rmSync(temp, { force: true });
   }
@@ -90,17 +145,34 @@ function validate(data: Buffer): string {
   }
 }
 
+function validateFile(sourceFile: string): string {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-state-check-'));
+  try {
+    const file = path.join(temporary, 'check.db');
+    fs.copyFileSync(sourceFile, file);
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      return validateDb(db);
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 4 });
+  }
+}
+
 /**
  * Produces a compacted Git business snapshot from `.ark/data.db` without mutating the live database:
  * strips redundant `assets.body` full-text cache for disk-backed files (`is_inbox = 0`, whose
  * authoritative files already live in the Git repository and repopulate `data.db` + `index.db` on open),
  * while keeping `is_inbox = 1` quick captures, read states, fingerprints, tasks, goals, reviews and Dream ledgers intact.
  */
-function buildCompactedSnapshot(local: Buffer): Buffer {
+function buildCompactedSnapshotFromFile(localFile: string): Buffer {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-state-compact-'));
   try {
     const file = path.join(temporary, 'compact.db');
-    fs.writeFileSync(file, local, { mode: 0o600 });
+    fs.copyFileSync(localFile, file);
+    fs.chmodSync(file, 0o600);
     const db = new DatabaseSync(file);
     try {
       validateDb(db);
@@ -111,11 +183,11 @@ function buildCompactedSnapshot(local: Buffer): Buffer {
     } finally {
       db.close();
     }
-    const compacted = fs.readFileSync(file);
-    if (compacted.byteLength >= limit) {
+    const compactedStat = fs.statSync(file);
+    if (compactedStat.size >= limit) {
       throw Error('业务库已达到 GitHub 单文件限制，请使用独立备份');
     }
-    return compacted;
+    return fs.readFileSync(file);
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 4 });
   }
@@ -142,32 +214,42 @@ function context(vault: string) {
   const markerFile = path.join(ark, 'git-state.json');
   const localFile = path.join(ark, 'data.db');
   const sharedFile = path.join(sharedDir, snapshotName);
-  return { root, ark, sharedDir, markerFile, localFile, sharedFile,
-    marker: readMarker(markerFile), local: read(localFile), shared: read(sharedFile) };
+  return {
+    root,
+    ark,
+    sharedDir,
+    markerFile,
+    localFile,
+    sharedFile,
+    marker: readMarker(markerFile),
+    localSha: hashLocalFile(localFile),
+    shared: readShared(sharedFile),
+  };
 }
 
 export function exportGitState(vault: string) {
-  const { root, ark, sharedDir, markerFile, localFile, sharedFile, marker, local, shared } = context(vault);
-  if (!local) throw Error('请先在 OneArk 打开知识库，然后完全退出应用');
-  const localSha = digest(local);
+  const { root, ark, sharedDir, markerFile, localFile, sharedFile, marker, localSha, shared } = context(vault);
+  if (!localSha) throw Error('请先在 OneArk 打开知识库，然后完全退出应用');
   const sharedSha = shared ? digest(shared) : undefined;
   if (sharedSha && sharedSha !== marker?.shared && sharedSha !== localSha) {
     throw Error('Git 已有另一份业务快照，请先核对并导入，当前版本未被覆盖');
   }
   if (marker && marker.local === localSha && sharedSha && marker.shared === sharedSha) {
-    validate(local);
+    validateFile(localFile);
     assertWorkspaceClosed(ark);
     assertGitClean(root);
-    if (!unchanged(localFile, localSha) || !unchanged(sharedFile, sharedSha)) {
+    if (!unchangedLocal(localFile, localSha) || !unchangedShared(sharedFile, sharedSha)) {
       throw Error('业务库或 Git 快照刚刚变化，请重新核对');
     }
     return { snapshot: snapshotRelPath, sha256: sharedSha, changed: false };
   }
-  const compacted = buildCompactedSnapshot(local);
+  const compacted = buildCompactedSnapshotFromFile(localFile);
   const nextSharedSha = digest(compacted);
   assertWorkspaceClosed(ark);
   assertGitClean(root);
-  if (!unchanged(localFile, localSha) || !unchanged(sharedFile, sharedSha)) throw Error('业务库或 Git 快照刚刚变化，请重新核对');
+  if (!unchangedLocal(localFile, localSha) || !unchangedShared(sharedFile, sharedSha)) {
+    throw Error('业务库或 Git 快照刚刚变化，请重新核对');
+  }
   const changed = sharedSha !== nextSharedSha;
   if (changed) {
     fs.mkdirSync(sharedDir, { recursive: true, mode: 0o700 });
@@ -178,37 +260,38 @@ export function exportGitState(vault: string) {
 }
 
 export function importGitState(vault: string) {
-  const { root, ark, markerFile, localFile, sharedFile, marker, local, shared } = context(vault);
+  const { root, ark, markerFile, localFile, sharedFile, marker, localSha, shared } = context(vault);
   if (!shared) throw Error('找不到 Git 业务快照，请先拉取知识库');
   const sharedSha = digest(shared);
-  const localSha = local ? digest(local) : undefined;
   const workspaceId = validate(shared);
   let backupPath: string | undefined;
-  if (local && localSha !== sharedSha) {
+  if (localSha && localSha !== sharedSha) {
     if (marker?.local !== localSha) {
       throw Error('本机有独立或未导出的业务状态，已保留两端数据。请在新克隆中导入，或先核对本机变更');
     }
-    if (validate(local) !== workspaceId) throw Error('工作空间不一致，已保留两端数据');
+    if (validateFile(localFile) !== workspaceId) throw Error('工作空间不一致，已保留两端数据');
   }
 
   assertWorkspaceClosed(ark);
   assertGitClean(root);
-  if (!unchanged(localFile, localSha) || !unchanged(sharedFile, sharedSha)) throw Error('业务库或 Git 快照刚刚变化，请重新核对');
+  if (!unchangedLocal(localFile, localSha) || !unchangedShared(sharedFile, sharedSha)) {
+    throw Error('业务库或 Git 快照刚刚变化，请重新核对');
+  }
   fs.mkdirSync(ark, { recursive: true, mode: 0o700 });
   if (localSha !== sharedSha) {
     const backups = path.join(ark, 'backups');
     const index = path.join(ark, 'index.db');
     const id = randomUUID();
-    if (local || fileStat(index)) {
+    if (localSha || fileStat(index)) {
       dir(backups);
       fs.mkdirSync(backups, { mode: 0o700, recursive: true });
     }
-    if (local) {
+    if (localSha) {
       backupPath = path.join(backups, `before-git-import-${id}.db`);
-      writeAtomic(backupPath, local);
+      copyFileAtomic(localFile, backupPath);
     }
     // Keep the old index for diagnosis. OneArk rebuilds it for the restored state.
-    if (fileStat(index)) fs.renameSync(index, path.join(backups, `index-before-git-import-${id}.db`));
+    if (fileStat(index)) renameWithRetrySync(index, path.join(backups, `index-before-git-import-${id}.db`));
     writeAtomic(localFile, shared);
   }
   writeAtomic(markerFile, JSON.stringify({ shared: sharedSha, local: sharedSha }) + '\n');

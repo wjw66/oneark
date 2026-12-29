@@ -77,7 +77,7 @@ fs.cpSync(path.join(dist, 'renderer'), path.join(resources, 'default-ui'), { rec
 fs.copyFileSync(path.join(root, 'LICENSE'), path.join(out, 'OneArk-LICENSE.txt'));
 fs.writeFileSync(
   path.join(out, 'oneark-cli.cmd'),
-  '@echo off\r\nsetlocal\r\nset ELECTRON_RUN_AS_NODE=1\r\n"%~dp0OneArk.exe" "%~dp0resources\\app\\dist\\cli\\index.js" %*\r\n',
+  '@echo off\r\nsetlocal\r\nchcp 65001 >nul\r\nset ELECTRON_RUN_AS_NODE=1\r\n"%~dp0OneArk.exe" "%~dp0resources\\app\\dist\\cli\\index.js" %*\r\n',
   'utf8',
 );
 if (win) {

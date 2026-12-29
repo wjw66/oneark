@@ -31,7 +31,7 @@ const {
     sampleDay, effectiveDisplayName, containers, docs, todos, projectSuggestions, goalOverview,
     selectedGoalId, refreshGoals, selectGoal, tr, readerLightboxSrc,
     readerLightboxAlt, readerLightboxSvg, closeReaderLightbox, showNotice,
-    loadAll, openDoc, openDocById, openDocExternally, revealDocInFinder, setDocReadState, markDocsReadBatch,
+    loadAll, applyQuickCaptureDocs, openDoc, openDocById, openDocExternally, revealDocInFinder, setDocReadState, markDocsReadBatch,
     handleRescan, handleTestNotification, handleOpenNotificationSettings, openModal, openExternalUrl, openSystemExternalUrl,
     readerTabs, syncFocusPageWithTab,
     handleChooseRealVault, handleSwitchToDemo, deletedTodos, handleCreateTodoDirect, handleUpdateTodo,
@@ -296,6 +296,7 @@ function openReadingReview(link: ReadingReviewLink) {
           :initial-folder-path="filesInitialFolder"
           :favorites="favorites"
           :reader-tabs="readerTabs"
+          :suspend-webviews="Boolean(currentPage)"
           @rescan="handleRescan"
           @open-fullscreen="(doc, terms, point) => openDoc(doc, { highlightTerms: terms, point })"
           @open-fullscreen-tab="(tab) => syncFocusPageWithTab(tab)"
@@ -338,7 +339,7 @@ function openReadingReview(link: ReadingReviewLink) {
           @open-review="(id) => switchPrimaryView('reviews', id)"
           @convert-todo="handleConvertCaptureToTodo"
           @update-digest="handleUpdateCaptureDigestStatus"
-          @captured="loadAll"
+          @captured="applyQuickCaptureDocs"
           @refresh="handleScanHandoffInbox"
           @notify="(text, tone) => showNotice(text, { tone })"
         >

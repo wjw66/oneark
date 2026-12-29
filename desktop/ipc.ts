@@ -116,31 +116,40 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
   const listFavorites = () => withFavoriteSources(readFavorites(ctx.store.getVaultPath()), ctx.store.getDataDb());
   scoped('favorites:list', () => ok(listFavorites()));
   scoped<FavoriteSnapshot>('favorites:save', (_event, input) => {
-    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法修改收藏');
+    if (ctx.store.isReadOnly()) return fail('READ_ONLY', '知识库为只读，无法修改收藏');
     const db = ctx.store.getDataDb();
     return ok(withFavoriteSources(writeFavorites(ctx.store.getVaultPath(), input, db), db));
   });
-  let checkingFavoriteLink = false;
+  const activeFavoriteChecks = new Set<string>();
+  const MAX_CONCURRENT_LINK_CHECKS = 4;
   scoped<{ id: string; revision: string }>('favorites:check-link', async (_event, body, command) => {
-    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法记录检查');
-    if (checkingFavoriteLink) return fail('LINK_CHECK_BUSY', '已有网址正在检查');
+    if (ctx.store.isReadOnly()) return fail('READ_ONLY', '知识库为只读，无法记录检查');
+    const checkKey = `${command.workspaceId}:${String(body?.id ?? '')}`;
+    if (activeFavoriteChecks.has(checkKey)) return fail('LINK_CHECK_BUSY', '该网址正在检查中');
+    if (activeFavoriteChecks.size >= MAX_CONCURRENT_LINK_CHECKS) {
+      return fail('LINK_CHECK_BUSY', '并发网址检查已达上限，请稍后重试');
+    }
     const vault = ctx.store.getVaultPath();
+    activeFavoriteChecks.add(checkKey);
     try {
       const snapshot = readFavorites(vault);
       if (body?.revision !== snapshot.revision) return fail('FAVORITES_CHANGED', '收藏已变化，请刷新后重试');
       const item = snapshot.items.find(row => row.id === body.id);
       if (item?.kind !== 'url') return fail('LINK_NOT_FOUND', '找不到这条网址收藏');
-      checkingFavoriteLink = true;
-      item.linkCheck = await checkFavoriteLink(item.url);
+      const linkCheck = await checkFavoriteLink(item.url);
       if (!ctx.store.isOpen() || ctx.store.getVaultPath() !== vault ||
-        ctx.store.getDataDb().getWorkspaceId() !== command.workspaceId || ctx.store.getHealth()?.readOnly) {
+        ctx.store.getDataDb().getWorkspaceId() !== command.workspaceId || ctx.store.isReadOnly()) {
         return fail('WORKSPACE_CHANGED', '工作空间已变化，请刷新后重试');
       }
-      return ok(withFavoriteSources(writeFavorites(vault, snapshot), ctx.store.getDataDb()));
+      const latest = readFavorites(vault);
+      const latestItem = latest.items.find(row => row.id === body.id);
+      if (latestItem?.kind !== 'url') return fail('LINK_NOT_FOUND', '找不到这条网址收藏');
+      latestItem.linkCheck = linkCheck;
+      return ok(withFavoriteSources(writeFavorites(vault, latest), ctx.store.getDataDb()));
     } catch (error) {
       return errorResponse(error, 'LINK_CHECK_FAILED');
     } finally {
-      checkingFavoriteLink = false;
+      activeFavoriteChecks.delete(checkKey);
     }
   });
   ipcMain.handle('app:get-state', () => {
@@ -442,7 +451,7 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
   scoped('workbench:list-reading-reviews', () => ok(listReadingReviews(ctx.store.getDataDb())));
   scoped('workbench:reading-reminders', () => ok(readingRemindersEnabled(ctx.store.getDataDb())));
   scoped<{ enabled: boolean }>('workbench:set-reading-reminders', (_evt, body) => {
-    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法修改提醒');
+    if (ctx.store.isReadOnly()) return fail('READ_ONLY', '知识库为只读，无法修改提醒');
     if (typeof body?.enabled !== 'boolean') return fail('INVALID_READING_REVIEW', '请选择启用或停用提醒');
     return ok(setReadingReminders(ctx.store.getDataDb(), body.enabled));
   });
@@ -450,14 +459,14 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
     ok(readingReviewSnapshot(ctx.store.getDataDb(), body?.id, body?.attemptId)),
   );
   scoped('workbench:update-reading-review', (_evt, body: ReadingReviewCommand, context) => {
-    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法保存回顾。');
+    if (ctx.store.isReadOnly()) return fail('READ_ONLY', '知识库为只读，无法保存回顾。');
     return ok(updateReadingReview(ctx.store.getDataDb(), ctx.store.getVaultPath(), { ...context, actor: 'user' }, body));
   });
   scoped('workbench:list-project-verifications', (_evt, body: { projectPath: string }) =>
     ok(listProjectVerifications(ctx.store.getDataDb(), body?.projectPath)),
   );
   scoped('workbench:update-project-verification', (_evt, body: ProjectVerificationCommand, context) => {
-    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法保存项目验证。');
+    if (ctx.store.isReadOnly()) return fail('READ_ONLY', '知识库为只读，无法保存项目验证。');
     return ok(updateProjectVerification(ctx.store.getDataDb(), { ...context, actor: 'user' }, body));
   });
   scoped('workbench:goal-history', (_evt, body: { goalId: string }) =>
@@ -493,12 +502,12 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
     }
   });
 
-  scoped('workbench:create-quick-capture', (_evt, body: QuickCaptureInput) => {
+  scoped('workbench:create-quick-capture', async (_evt, body: QuickCaptureInput, command) => {
     try {
       const kind =
         body?.kind === 'link' || body?.kind === 'file' || body?.kind === 'image' ? body.kind : 'text';
-      return ok(
-        ctx.store.createQuickCapture({
+      const result = await ctx.store.createQuickCaptureAsync(
+        {
           requestId: String(body?.requestId ?? ''),
           kind,
           text: typeof body?.text === 'string' ? body.text : '',
@@ -509,8 +518,13 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
             : [],
           imageDataUrl: typeof body?.imageDataUrl === 'string' ? body.imageDataUrl : undefined,
           imageMimeType: typeof body?.imageMimeType === 'string' ? body.imageMimeType : undefined,
-        }),
+        },
+        { deferIndex: true },
       );
+      if (!ctx.store.isOpen() || ctx.store.getDataDb().getWorkspaceId() !== command.workspaceId) {
+        return fail('WORKSPACE_CHANGED', '工作空间已变化，请刷新后重试');
+      }
+      return ok(result);
     } catch (err) {
       return errorResponse(err, 'CREATE_QUICK_CAPTURE_FAILED');
     }
@@ -652,7 +666,7 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
   // M2-01 Dream handoff, review proposals & activity center
   scoped('dream:digest-schedule', () => ok(digestScheduleStatus(ctx.store.getDataDb())));
   scoped<{ enabled: boolean }>('dream:set-digest-schedule', (_event, body) => {
-    if (ctx.store.getHealth()?.readOnly) return fail('READ_ONLY', '知识库为只读，无法修改定时归纳');
+    if (ctx.store.isReadOnly()) return fail('READ_ONLY', '知识库为只读，无法修改定时归纳');
     if (typeof body?.enabled !== 'boolean') return fail('INVALID_DREAM_SCHEDULE', '请选择启用或暂停归纳');
     return ok(setDigestSchedule(ctx.store.getDataDb(), body.enabled));
   });

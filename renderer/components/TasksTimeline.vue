@@ -109,7 +109,9 @@ const unscheduledOpen = ref(true);
 const drawerTaskId = ref<string | null>(null);
 
 const scrollEl = ref<HTMLElement | null>(null);
-const scrollLeft = ref(0);
+const isHorizScrolled = ref(false);
+const visibleFirstDayIdx = ref(0);
+const visibleLastDayIdx = ref(0);
 const viewportWidth = ref(960);
 
 // Live bar pointer-drag state (move / resize-left / resize-right)
@@ -207,15 +209,29 @@ const todayLineLeftPx = computed(() =>
   todayIndex.value >= 0 ? (todayIndex.value + 0.5) * dayWidth.value : -1,
 );
 
+function syncScrollIndices(rawLeft: number, rawClientWidth?: number): void {
+  if (typeof rawClientWidth === 'number' && rawClientWidth > 0 && viewportWidth.value !== rawClientWidth) {
+    viewportWidth.value = rawClientWidth;
+  }
+  const nextScrolled = rawLeft > 2;
+  if (isHorizScrolled.value !== nextScrolled) {
+    isHorizScrolled.value = nextScrolled;
+  }
+  const dw = dayWidth.value || 72;
+  const total = totalDays.value || 1;
+  const trackVisW = Math.max(dw * 3, viewportWidth.value - LEFT_COL_WIDTH);
+  const firstIdx = Math.max(0, Math.min(total - 1, Math.floor(rawLeft / dw)));
+  const lastIdx = Math.max(firstIdx, Math.min(total - 1, Math.floor((rawLeft + trackVisW - 1) / dw)));
+  if (visibleFirstDayIdx.value !== firstIdx) visibleFirstDayIdx.value = firstIdx;
+  if (visibleLastDayIdx.value !== lastIdx) visibleLastDayIdx.value = lastIdx;
+}
+
 const visibleRangeLabel = computed(() => {
-  const trackVisW = Math.max(dayWidth.value * 3, viewportWidth.value - LEFT_COL_WIDTH);
-  const firstIdx = Math.max(0, Math.min(totalDays.value - 1, Math.floor(scrollLeft.value / dayWidth.value)));
-  const lastIdx = Math.max(
-    firstIdx,
-    Math.min(totalDays.value - 1, Math.floor((scrollLeft.value + trackVisW - 1) / dayWidth.value)),
-  );
-  const first = dayColumns.value[firstIdx]?.iso ?? props.sampleDay;
-  const last = dayColumns.value[lastIdx]?.iso ?? props.sampleDay;
+  const cols = dayColumns.value;
+  const firstIdx = Math.max(0, Math.min(cols.length - 1, visibleFirstDayIdx.value));
+  const lastIdx = Math.max(firstIdx, Math.min(cols.length - 1, visibleLastDayIdx.value || firstIdx));
+  const first = cols[firstIdx]?.iso ?? props.sampleDay;
+  const last = cols[lastIdx]?.iso ?? props.sampleDay;
   return `${formatShortDate(first)} – ${formatShortDate(last)}`;
 });
 
@@ -229,7 +245,7 @@ function scrollToDate(targetIso: string, padDays = scaleCfg.value.anchorPadDays,
       const newIdx = diffDays(bufferStart.value, targetIso);
       const targetLeft = Math.max(0, (newIdx - padDays) * dayWidth.value);
       el.scrollTo({ left: targetLeft, behavior: smooth ? 'smooth' : 'auto' });
-      scrollLeft.value = targetLeft;
+      syncScrollIndices(targetLeft, el.clientWidth);
     });
     return;
   }
@@ -237,7 +253,7 @@ function scrollToDate(targetIso: string, padDays = scaleCfg.value.anchorPadDays,
   if (!el) return;
   const targetLeft = Math.max(0, (idx - padDays) * dayWidth.value);
   el.scrollTo({ left: targetLeft, behavior: smooth ? 'smooth' : 'auto' });
-  scrollLeft.value = targetLeft;
+  syncScrollIndices(targetLeft, el.clientWidth);
 }
 
 function setScale(next: TimelineScale): void {
@@ -276,8 +292,7 @@ function shiftWindow(dir: -1 | 1): void {
 function onScrollSync(): void {
   const el = scrollEl.value;
   if (!el) return;
-  scrollLeft.value = el.scrollLeft;
-  viewportWidth.value = el.clientWidth;
+  syncScrollIndices(el.scrollLeft, el.clientWidth);
 }
 
 const scheduledTodos = computed(() =>
@@ -499,7 +514,7 @@ interface BarLayout {
   subtaskLabel: string;
 }
 
-function getBarLayout(todo: WorkbenchTodo): BarLayout {
+function computeBarLayout(todo: WorkbenchTodo): BarLayout {
   const { start, end, isSingleDay } = getEffectiveRange(todo);
   const sIdx = diffDays(bufferStart.value, start);
   const eIdx = diffDays(bufferStart.value, end);
@@ -573,6 +588,18 @@ function getBarLayout(todo: WorkbenchTodo): BarLayout {
     subtaskPct,
     subtaskLabel,
   };
+}
+
+const barLayoutsById = computed<Map<string, BarLayout>>(() => {
+  const map = new Map<string, BarLayout>();
+  for (const todo of scheduledTodos.value) {
+    map.set(todo.taskId, computeBarLayout(todo));
+  }
+  return map;
+});
+
+function getBarLayout(todo: WorkbenchTodo): BarLayout {
+  return barLayoutsById.value.get(todo.taskId) ?? computeBarLayout(todo);
 }
 
 let activeMoveListener: ((ev: PointerEvent) => void) | null = null;
@@ -793,9 +820,9 @@ let resizeObserver: ResizeObserver | null = null;
 onMounted(() => {
   nextTick(() => {
     if (scrollEl.value) {
-      viewportWidth.value = scrollEl.value.clientWidth;
+      syncScrollIndices(scrollEl.value.scrollLeft, scrollEl.value.clientWidth);
       resizeObserver = new ResizeObserver(() => {
-        if (scrollEl.value) viewportWidth.value = scrollEl.value.clientWidth;
+        if (scrollEl.value) syncScrollIndices(scrollEl.value.scrollLeft, scrollEl.value.clientWidth);
       });
       resizeObserver.observe(scrollEl.value);
     }
@@ -910,7 +937,7 @@ onUnmounted(() => {
         >
           <!-- 双层日历表头：上层月份跨列 + 下层日期与星期 -->
           <div class="tl-header-row">
-            <div class="tl-left-col tl-left-head" :class="{ scrolled: scrollLeft > 2 }">
+            <div class="tl-left-col tl-left-head" :class="{ scrolled: isHorizScrolled }">
               <span>{{ locale === 'en-US' ? 'Project / Task' : '项目 / 任务' }}</span>
               <small>{{ scheduledTodos.length }}</small>
             </div>
@@ -974,7 +1001,7 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="tl-left-col tl-group-btn"
-                  :class="{ scrolled: scrollLeft > 2 }"
+                  :class="{ scrolled: isHorizScrolled }"
                   @click="toggleGroup(grp.key)"
                 >
                   <span class="tl-group-stripe" aria-hidden="true"></span>
@@ -1061,7 +1088,7 @@ onUnmounted(() => {
                   <!-- 左侧可拖拽任务名（拖拽可跨项目归类） -->
                   <div
                     class="tl-left-col tl-task-label"
-                    :class="{ scrolled: scrollLeft > 2 }"
+                    :class="{ scrolled: isHorizScrolled }"
                     draggable="true"
                     @dragstart="onTaskRowDragStart($event, todo)"
                     @dragend="onHtmlDragEnd"

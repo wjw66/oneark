@@ -23,19 +23,29 @@ function publicAddress(address: string, family: number): boolean {
     globalV6.check(address, 'ipv6') && !reserved.check(address, 'ipv6');
 }
 
-function head(url: URL, address: string, family: number, signal: AbortSignal): Promise<number> {
+function headWithLocation(
+  url: URL,
+  address: string,
+  family: number,
+  signal: AbortSignal,
+): Promise<{ status: number; location?: string }> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     const req = client.request(url, {
       agent: false, method: 'HEAD', signal, family,
       lookup: (_name, _options, callback) => callback(null, address, family),
     }, response => {
-      resolve(response.statusCode ?? 0);
+      const loc = typeof response.headers.location === 'string' ? response.headers.location : undefined;
+      resolve({ status: response.statusCode ?? 0, location: loc });
       response.destroy();
     });
     req.once('error', reject);
     req.end();
   });
+}
+
+function head(url: URL, address: string, family: number, signal: AbortSignal): Promise<number> {
+  return headWithLocation(url, address, family, signal).then((r) => r.status);
 }
 
 export async function checkFavoriteLink(
@@ -52,16 +62,55 @@ export async function checkFavoriteLink(
   if (url.port || (!family && (!name.includes('.') || /\.(local|localhost|internal|test|onion)\.?$/i.test(name)))) return unknown;
   const timer = setTimeout(() => controller.abort(), 5500);
   try {
-    const addresses = family ? [{ address: name, family }] : await Promise.race([
-      resolveHost(name, { all: true }),
-      new Promise<never>((_, reject) => controller.signal.addEventListener('abort', () => reject(Error('Timeout')), { once: true })),
-    ]);
-    if (!addresses.length || addresses.some(row => !publicAddress(row.address, row.family))) return unknown;
-    const address = addresses[0];
-    const status = await requestHead(url, address.address, address.family, controller.signal);
-    if (status === 404 || status === 410) return { checkedAt, status, outcome: 'gone' };
-    if (status >= 200 && status < 300) return { checkedAt, status, outcome: 'reachable' };
-    return status >= 100 && status <= 599 ? { ...unknown, status } : unknown;
+    let currentUrl = url;
+    for (let hop = 0; hop <= 3; hop++) {
+      const curName = currentUrl.hostname.replace(/^\[|\]$/g, '');
+      const curFamily = isIP(curName);
+      if (
+        currentUrl.port ||
+        (!curFamily && (!curName.includes('.') || /\.(local|localhost|internal|test|onion)\.?$/i.test(curName)))
+      ) {
+        return unknown;
+      }
+      const addresses = curFamily
+        ? [{ address: curName, family: curFamily }]
+        : await Promise.race([
+            resolveHost(curName, { all: true }),
+            new Promise<never>((_, reject) =>
+              controller.signal.addEventListener('abort', () => reject(Error('Timeout')), { once: true }),
+            ),
+          ]);
+      if (!addresses.length || addresses.some((row) => !publicAddress(row.address, row.family))) {
+        return unknown;
+      }
+      const address = addresses[0];
+      if (requestHead === head) {
+        const { status, location } = await headWithLocation(
+          currentUrl,
+          address.address,
+          address.family,
+          controller.signal,
+        );
+        if (
+          location &&
+          hop < 3 &&
+          (status === 301 || status === 302 || status === 303 || status === 307 || status === 308)
+        ) {
+          const nextUrl = new URL(location, currentUrl);
+          if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') return unknown;
+          currentUrl = nextUrl;
+          continue;
+        }
+        if (status === 404 || status === 410) return { checkedAt, status, outcome: 'gone' };
+        if (status >= 200 && status < 300) return { checkedAt, status, outcome: 'reachable' };
+        return status >= 100 && status <= 599 ? { ...unknown, status } : unknown;
+      }
+      const status = await requestHead(currentUrl, address.address, address.family, controller.signal);
+      if (status === 404 || status === 410) return { checkedAt, status, outcome: 'gone' };
+      if (status >= 200 && status < 300) return { checkedAt, status, outcome: 'reachable' };
+      return status >= 100 && status <= 599 ? { ...unknown, status } : unknown;
+    }
+    return unknown;
   } catch {
     return unknown;
   } finally {

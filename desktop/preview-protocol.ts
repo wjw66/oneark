@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { protocol } from 'electron';
 import type { WorkspaceStore } from './storage/workspace-store';
 
@@ -96,11 +97,19 @@ export function registerPreviewProtocol(store: WorkspaceStore): void {
         if (!media) {
           return new Response('Not Found', { status: 404 });
         }
-        const bytes = fs.readFileSync(media.absPath);
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(media.absPath);
+        } catch {
+          return new Response('Not Found', { status: 404 });
+        }
+        if (!stat.isFile()) {
+          return new Response('Not Found', { status: 404 });
+        }
+        const totalSize = stat.size;
         const fileName = path.basename(media.absPath);
         const headers: Record<string, string> = {
           'Content-Type': media.mimeType,
-          'Content-Length': String(bytes.byteLength),
           'Accept-Ranges': 'bytes',
           'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`,
           'X-Content-Type-Options': 'nosniff',
@@ -109,7 +118,53 @@ export function registerPreviewProtocol(store: WorkspaceStore): void {
         if (media.isSvg) {
           headers['Content-Security-Policy'] = SVG_PREVIEW_CSP;
         }
-        return new Response(bytes, { status: 200, headers });
+
+        const rangeHeader = request.headers.get('range');
+        if (rangeHeader && totalSize > 0) {
+          const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+          if (!match || (match[1] === '' && match[2] === '')) {
+            return new Response(null, {
+              status: 416,
+              headers: { ...headers, 'Content-Range': `bytes */${totalSize}` },
+            });
+          }
+          let start: number;
+          let end: number;
+          if (match[1] === '') {
+            const suffixLen = Number(match[2]);
+            start = Math.max(0, totalSize - suffixLen);
+            end = totalSize - 1;
+          } else if (match[2] === '') {
+            start = Number(match[1]);
+            end = totalSize - 1;
+          } else {
+            start = Number(match[1]);
+            end = Math.min(totalSize - 1, Number(match[2]));
+          }
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || end < start) {
+            return new Response(null, {
+              status: 416,
+              headers: { ...headers, 'Content-Range': `bytes */${totalSize}` },
+            });
+          }
+          headers['Content-Range'] = `bytes ${start}-${end}/${totalSize}`;
+          headers['Content-Length'] = String(end - start + 1);
+          if (request.method === 'HEAD') {
+            return new Response(null, { status: 206, headers });
+          }
+          const stream = fs.createReadStream(media.absPath, { start, end });
+          return new Response(Readable.toWeb(stream) as unknown as BodyInit, { status: 206, headers });
+        }
+
+        headers['Content-Length'] = String(totalSize);
+        if (request.method === 'HEAD' || totalSize === 0) {
+          return new Response(totalSize === 0 ? new Uint8Array(0) : null, { status: 200, headers });
+        }
+        if (totalSize <= 64 * 1024) {
+          return new Response(fs.readFileSync(media.absPath), { status: 200, headers });
+        }
+        const stream = fs.createReadStream(media.absPath);
+        return new Response(Readable.toWeb(stream) as unknown as BodyInit, { status: 200, headers });
       }
 
       return new Response('Not Found', { status: 404 });

@@ -40,6 +40,7 @@ export function useWorkbenchQuickActions(options: {
   closeModal: (saved?: boolean) => void;
   switchPrimaryView: (view: PrimaryView, focusId?: string) => void;
   loadAll: () => Promise<void>;
+  applyQuickCaptureDocs?: (docs: WorkbenchDoc[]) => void;
   showNotice: (
     text: string,
     opts?: { tone?: 'info' | 'error'; actionLabel?: string; onAction?: () => void },
@@ -72,6 +73,7 @@ export function useWorkbenchQuickActions(options: {
     closeModal,
     switchPrimaryView,
     loadAll,
+    applyQuickCaptureDocs,
     showNotice,
     tr,
   } = options;
@@ -174,7 +176,11 @@ export function useWorkbenchQuickActions(options: {
       if (!result.isSuccess || !result.data) {
         throw Error(result.errorMsg || (en ? 'Could not queue source.' : '加入待归纳失败。'));
       }
-      await loadAll();
+      if (applyQuickCaptureDocs) {
+        applyQuickCaptureDocs(result.data.docs);
+      } else {
+        await loadAll();
+      }
       showNotice(
         result.data.deduplicated
           ? en
@@ -264,7 +270,8 @@ export function useWorkbenchQuickActions(options: {
       showNotice(res.errorMsg || 'Failed to create task', { tone: 'error' });
       return;
     }
-    const createdId = res.data.taskId;
+    const created = res.data;
+    const createdId = created.taskId;
     newTaskRequest = newCaptureRequestId();
     taskTitleDraft.value = '';
     taskPriorityDraft.value = 'P2';
@@ -274,7 +281,17 @@ export function useWorkbenchQuickActions(options: {
     taskTagsDraft.value = '';
     taskDescDraft.value = '';
     closeModal(true);
-    await loadAll();
+    if (snapshot.value) {
+      const exists = snapshot.value.todos.some((item) => item.taskId === createdId);
+      snapshot.value = {
+        ...snapshot.value,
+        todos: exists
+          ? snapshot.value.todos.map((item) => (item.taskId === createdId ? created : item))
+          : [created, ...snapshot.value.todos],
+      };
+    } else {
+      await loadAll();
+    }
     if (activePrimaryView.value === 'tasks') {
       selectedTaskId.value = createdId;
     }
@@ -302,7 +319,14 @@ export function useWorkbenchQuickActions(options: {
       return;
     }
     closeModal(true);
-    await loadAll();
+    if (snapshot.value && res.data) {
+      snapshot.value = {
+        ...snapshot.value,
+        reflection: res.data,
+      };
+    } else {
+      await loadAll();
+    }
     showNotice(locale.value === 'en-US' ? 'Reflection saved' : '已保存回顾理解');
   }
 

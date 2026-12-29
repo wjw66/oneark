@@ -179,6 +179,12 @@ function readTextBodySafely(absPath: string, fileTypeCode: FileTypeCode, sizeByt
   return fs.readFileSync(absPath, 'utf-8');
 }
 
+function normalizeFsIno(ino: number | bigint | undefined): string {
+  if (typeof ino === 'bigint') return ino > 0n ? String(ino) : '';
+  if (typeof ino === 'number') return Number.isFinite(ino) && ino > 0 ? String(ino) : '';
+  return '';
+}
+
 function deriveTitle(fileName: string, ext: string): string {
   if (!ext) return fileName;
   const stem = fileName.slice(0, fileName.length - ext.length).trim();
@@ -349,14 +355,15 @@ export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?
     }
 
     try {
+      const fsIno = normalizeFsIno(stat.ino);
       const prior = previous?.get(relPath);
       const cached =
         prior &&
         // Synchronizers sometimes preserve modification times during a rewrite.
-        (!scope || (prior.lastSeenAt && stat.ctimeMs < Date.parse(prior.lastSeenAt))) &&
+        (!prior.lastSeenAt || Math.floor(stat.ctimeMs) <= Date.parse(prior.lastSeenAt)) &&
         prior.sizeBytes === stat.size &&
         prior.mtimeMs === stat.mtimeMs &&
-        prior.fsIno === String(stat.ino);
+        prior.fsIno === fsIno;
       const body = cached ? '' : readTextBodySafely(realPath, fileTypeCode, stat.size);
       const fingerprint = cached
         ? prior.fingerprint
@@ -374,7 +381,7 @@ export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?
       });
       if (cached && prior?.firstSeenAt) {
         const priorFirstMs = Date.parse(prior.firstSeenAt);
-        if (Number.isFinite(priorFirstMs) && priorFirstMs >= MIN_PLAUSIBLE_TS && priorFirstMs < createdAtMs) {
+        if (Number.isFinite(priorFirstMs) && priorFirstMs >= MIN_PLAUSIBLE_TS) {
           createdAtMs = priorFirstMs;
         }
       }
@@ -388,7 +395,7 @@ export function scanVaultDisk(rawVaultRoot: string, previous?: ScanCache, known?
         sizeBytes: stat.size,
         mtimeMs: stat.mtimeMs,
         createdAtMs,
-        fsIno: typeof stat.ino === 'bigint' || typeof stat.ino === 'number' ? String(stat.ino) : '',
+        fsIno,
         fingerprint,
         body,
       });

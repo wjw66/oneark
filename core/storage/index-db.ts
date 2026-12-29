@@ -222,6 +222,10 @@ export class IndexDb {
     }
   }
 
+  isClosed(): boolean {
+    return this.closed;
+  }
+
   rebuild(reason = 'manual'): void {
     if (!this.closed) {
       try {
@@ -237,7 +241,7 @@ export class IndexDb {
   replaceAllDocuments(docs: IndexedDocumentInput[]): void {
     this.ensureOpen();
     const now = new Date().toISOString();
-    this.db.exec('BEGIN');
+    this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.exec('DELETE FROM docs_index; DELETE FROM fts_trigram;');
       const insDoc = this.db.prepare(
@@ -265,6 +269,11 @@ export class IndexDb {
         insFts.run(doc.assetId, doc.relPath, doc.title, body);
       }
       this.db.exec('COMMIT');
+      try {
+        this.db.exec('PRAGMA wal_checkpoint(PASSIVE)');
+      } catch {
+        // Non-fatal background checkpoint hint after bulk index rebuild.
+      }
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;
@@ -297,6 +306,9 @@ export class IndexDb {
 
     this.db.exec('SAVEPOINT document_write');
     try {
+      const existed = Boolean(
+        this.db.prepare('SELECT 1 FROM docs_index WHERE asset_id = ?').get(doc.assetId),
+      );
       this.db
         .prepare(
           `INSERT INTO docs_index(
@@ -326,7 +338,9 @@ export class IndexDb {
           now,
         );
 
-      this.db.prepare('DELETE FROM fts_trigram WHERE asset_id = ?').run(doc.assetId);
+      if (existed) {
+        this.db.prepare('DELETE FROM fts_trigram WHERE asset_id = ?').run(doc.assetId);
+      }
       this.db
         .prepare('INSERT INTO fts_trigram(asset_id, rel_path, title, body) VALUES (?, ?, ?, ?)')
         .run(doc.assetId, doc.relPath, doc.title, body);
@@ -429,10 +443,29 @@ export class IndexDb {
     });
 
     const selected = hits.slice(0, limit);
-    const bodies = this.db
-      .prepare('SELECT asset_id,body FROM docs_index WHERE asset_id IN (SELECT value FROM json_each(?))')
-      .all(JSON.stringify(selected.map((h) => h.assetId))) as { asset_id: string; body: string }[];
-    const snippets = new Map(bodies.map((row) => [row.asset_id, buildSnippet(row.body, terms)]));
+    const bodyFocusedIds = selected.filter((h) => h.matchedField === 'body' || terms.length > 0).map((h) => h.assetId);
+    const primaryTerm = terms[0] ?? '';
+    const bodies = bodyFocusedIds.length
+      ? (this.db
+          .prepare(
+            `SELECT asset_id,
+                    CASE
+                      WHEN length(body) <= 4096 THEN body
+                      WHEN instr(lower(body), lower(?)) > 0 THEN
+                        (CASE WHEN instr(lower(body), lower(?)) > 120 THEN '… ' ELSE '' END) ||
+                        substr(body, max(1, instr(lower(body), lower(?)) - 120), 360) ||
+                        (CASE WHEN instr(lower(body), lower(?)) + 240 < length(body) THEN ' …' ELSE '' END)
+                      ELSE substr(body, 1, 4096)
+                    END AS body_slice
+             FROM docs_index
+             WHERE asset_id IN (SELECT value FROM json_each(?))`,
+          )
+          .all(primaryTerm, primaryTerm, primaryTerm, primaryTerm, JSON.stringify(bodyFocusedIds)) as Array<{
+          asset_id: string;
+          body_slice: string;
+        }>)
+      : [];
+    const snippets = new Map(bodies.map((row) => [row.asset_id, buildSnippet(row.body_slice, terms)]));
     return selected.map(({ mtimeMs: _m, ...hit }) => ({ ...hit, snippet: snippets.get(hit.assetId) ?? '' }));
   }
 

@@ -122,6 +122,8 @@ export function planDiskChanges(
     initialReadStatus?: 'unknown' | 'unread';
   }> = [];
 
+  const indexUpserts: typeof upserts = [];
+
   for (const file of files) {
     const containerCode = toDirContainerCode(file.topDir);
     const semanticRole = roleByContainer.get(containerCode) ?? 'custom';
@@ -134,9 +136,19 @@ export function planDiskChanges(
         existing.sizeBytes !== file.sizeBytes ||
         existing.fsIno !== file.fsIno ||
         existing.mtimeMs !== file.mtimeMs;
+      const metaChanged =
+        existing.title !== file.title ||
+        existing.containerCode !== containerCode ||
+        existing.semanticRole !== semanticRole ||
+        existing.fileTypeCode !== file.fileTypeCode;
+      const needsBodyHydration =
+        existing.hasBody === false && file.sizeBytes > 0 && Boolean(file.body);
+      const resolvedFirstSeen = resolveCalibratedFirstSeenIso(file, existing.firstSeenAt, incremental);
+      const firstSeenChanged = resolvedFirstSeen !== existing.firstSeenAt;
       if (contentChanged) updatedIds.push(existing.assetId);
       if (incremental && !contentChanged) continue;
-      upserts.push({
+      if (!contentChanged && !metaChanged && !needsBodyHydration && !firstSeenChanged) continue;
+      const entry = {
         assetId: existing.assetId,
         relPath: file.relPath,
         title: file.title,
@@ -149,9 +161,13 @@ export function planDiskChanges(
         fsIno: file.fsIno,
         fingerprint: file.fingerprint,
         body: file.body,
-        firstSeenAt: resolveCalibratedFirstSeenIso(file, existing.firstSeenAt, incremental),
+        firstSeenAt: resolvedFirstSeen,
         lastSeenAt: now,
-      });
+      };
+      upserts.push(entry);
+      if (contentChanged || metaChanged || needsBodyHydration) {
+        indexUpserts.push(entry);
+      }
       continue;
     }
 
@@ -170,7 +186,7 @@ export function planDiskChanges(
       if (prev.fingerprint !== file.fingerprint) {
         updatedIds.push(prev.assetId);
       }
-      upserts.push({
+      const migratedEntry = {
         assetId: prev.assetId,
         relPath: file.relPath,
         title: file.title,
@@ -185,7 +201,9 @@ export function planDiskChanges(
         body: file.body,
         firstSeenAt: resolveCalibratedFirstSeenIso(file, prev.firstSeenAt, incremental),
         lastSeenAt: now,
-      });
+      };
+      upserts.push(migratedEntry);
+      indexUpserts.push(migratedEntry);
       continue;
     }
 
@@ -201,7 +219,7 @@ export function planDiskChanges(
       migratedIds.add(prev.assetId);
       renamedCount += 1;
       renamed.push({ assetId: prev.assetId, oldRelPath: prev.relPath, newRelPath: file.relPath });
-      upserts.push({
+      const migratedEntry = {
         assetId: prev.assetId,
         relPath: file.relPath,
         title: file.title,
@@ -216,7 +234,9 @@ export function planDiskChanges(
         body: file.body,
         firstSeenAt: resolveCalibratedFirstSeenIso(file, prev.firstSeenAt, incremental),
         lastSeenAt: now,
-      });
+      };
+      upserts.push(migratedEntry);
+      indexUpserts.push(migratedEntry);
       continue;
     }
 
@@ -224,7 +244,7 @@ export function planDiskChanges(
     newlyDiscovered += 1;
     const newAssetId = `ast_${crypto.randomUUID()}`;
     addedIds.push(newAssetId);
-    upserts.push({
+    const newEntry = {
       assetId: newAssetId,
       relPath: file.relPath,
       title: file.title,
@@ -239,8 +259,10 @@ export function planDiskChanges(
       body: file.body,
       firstSeenAt: resolveCalibratedFirstSeenIso(file),
       lastSeenAt: now,
-      initialReadStatus: isBaselineScan ? 'unknown' : 'unread',
-    });
+      initialReadStatus: (isBaselineScan ? 'unknown' : 'unread') as 'unknown' | 'unread',
+    };
+    upserts.push(newEntry);
+    indexUpserts.push(newEntry);
   }
 
   // Batch import auto-quiet: importing > 5 files at once defaults historical/imported docs to 'unknown' (no unread flood).
@@ -256,7 +278,16 @@ export function planDiskChanges(
   }
 
   const toMarkMissing = missingCandidates.filter((c) => !migratedIds.has(c.assetId)).map((c) => c.assetId);
-  return { upserts, toMarkMissing, addedIds, updatedIds, renamed, newlyDiscovered, renamedCount };
+  return {
+    upserts,
+    indexUpserts,
+    toMarkMissing,
+    addedIds,
+    updatedIds,
+    renamed,
+    newlyDiscovered,
+    renamedCount,
+  };
 }
 
 export function syncRealVault(params: {
@@ -295,8 +326,16 @@ export function syncRealVault(params: {
   );
   roleByContainer.set('root', 'root');
 
-  const { upserts, toMarkMissing, addedIds, updatedIds, renamed, newlyDiscovered, renamedCount } =
-    planDiskChanges(existingAssets, scan.files, roleByContainer, now, isBaselineScan, !!params.incremental);
+  const {
+    upserts,
+    indexUpserts,
+    toMarkMissing,
+    addedIds,
+    updatedIds,
+    renamed,
+    newlyDiscovered,
+    renamedCount,
+  } = planDiskChanges(existingAssets, scan.files, roleByContainer, now, isBaselineScan, !!params.incremental);
   const missingCount = toMarkMissing.length;
   const hadIndexFailure = dataDb.getSetting<boolean>('index_dirty');
   const foldersChanged =
@@ -312,14 +351,16 @@ export function syncRealVault(params: {
       };
     }
   }
-  dataDb.setSetting('index_dirty', true);
-  // Apply all updates atomically to data.db.
-  dataDb.applyDiskSyncBatch({
-    upserts,
-    markMissingIds: toMarkMissing,
-    establishBaselineAt: isBaselineScan ? now : null,
-    topLevelDirs: scan.topLevelDirs,
-  });
+  if (dirty || isBaselineScan || foldersChanged) {
+    dataDb.setSetting('index_dirty', true);
+    // Apply all updates atomically to data.db.
+    dataDb.applyDiskSyncBatch({
+      upserts,
+      markMissingIds: toMarkMissing,
+      establishBaselineAt: isBaselineScan ? now : null,
+      topLevelDirs: scan.topLevelDirs,
+    });
+  }
 
   // Zero-JSON file-first discovery: automatically register Agent-generated Markdown outputs
   // (`generatedBy: agent`) and quick-capture digests (`digestedFrom:`) directly from frontmatter.
@@ -335,13 +376,35 @@ export function syncRealVault(params: {
     countsByContainer,
   });
 
-  // Sync active docs into index.db in one transaction.
+  // Sync active docs into index.db incrementally whenever index.db is already populated and clean.
   if (params.incremental && !hadIndexFailure) {
     indexDb.applyChanges(
       toMarkMissing,
       upserts.map((d) => ({ ...d, fileType: d.fileTypeCode, category: d.containerCode })),
     );
-  } else
+  } else if (!isBaselineScan && !hadIndexFailure && indexDb.getHealth().docCount > 0) {
+    if (toMarkMissing.length > 0 || indexUpserts.length > 0) {
+      indexDb.applyChanges(
+        toMarkMissing,
+        indexUpserts.map((d) => ({ ...d, fileType: d.fileTypeCode, category: d.containerCode })),
+      );
+    }
+    const expectedActiveDocs = dataDb.countActiveAssets();
+    if (indexDb.getHealth().docCount !== expectedActiveDocs) {
+      indexDb.replaceAllDocuments(
+        dataDb.listDocs().map((d) => ({
+          assetId: d.assetId,
+          relPath: d.relPath,
+          title: d.title,
+          fileType: d.fileTypeCode,
+          category: d.containerCode,
+          sizeBytes: d.sizeBytes,
+          mtimeMs: d.mtimeMs,
+          body: d.body,
+        })),
+      );
+    }
+  } else {
     indexDb.replaceAllDocuments(
       dataDb.listDocs().map((d) => ({
         assetId: d.assetId,
@@ -354,8 +417,11 @@ export function syncRealVault(params: {
         body: d.body,
       })),
     );
+  }
 
-  dataDb.setSetting('index_dirty', false);
+  if (hadIndexFailure || dirty || isBaselineScan || foldersChanged) {
+    dataDb.setSetting('index_dirty', false);
+  }
   const summary: ScanSummary = {
     scannedAt: now,
     elapsedMs: +(performance.now() - start).toFixed(2),

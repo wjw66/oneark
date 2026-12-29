@@ -65,7 +65,13 @@ const {
 
           <template v-if="quickKind === 'text'">
             <label for="draft">{{ tr('modal.quickLabel') }}</label>
-            <textarea id="draft" v-model="quickDraft" maxlength="4000"></textarea>
+            <textarea
+              id="draft"
+              v-model="quickDraft"
+              maxlength="4000"
+              @keydown.meta.enter.prevent="submitQuickNote"
+              @keydown.ctrl.enter.prevent="submitQuickNote"
+            ></textarea>
             <small class="hint">{{ tr('modal.quickHint') }}</small>
           </template>
 
@@ -77,11 +83,19 @@ const {
               type="text"
               maxlength="1000"
               :placeholder="tr('capture.urlPlaceholder')"
+              @keydown.meta.enter.prevent="submitQuickNote"
+              @keydown.ctrl.enter.prevent="submitQuickNote"
             />
             <label for="quickTitle">{{ tr('capture.titleOptional') }}</label>
             <input id="quickTitle" v-model="quickTitleDraft" type="text" maxlength="120" />
             <label for="draft">{{ tr('capture.noteOptional') }}</label>
-            <textarea id="draft" v-model="quickDraft" maxlength="2000"></textarea>
+            <textarea
+              id="draft"
+              v-model="quickDraft"
+              maxlength="2000"
+              @keydown.meta.enter.prevent="submitQuickNote"
+              @keydown.ctrl.enter.prevent="submitQuickNote"
+            ></textarea>
           </template>
 
           <template v-else>
@@ -104,7 +118,13 @@ const {
               </div>
             </div>
             <label for="draft">{{ tr('capture.noteOptional') }}</label>
-            <textarea id="draft" v-model="quickDraft" maxlength="1000"></textarea>
+            <textarea
+              id="draft"
+              v-model="quickDraft"
+              maxlength="1000"
+              @keydown.meta.enter.prevent="submitQuickNote"
+              @keydown.ctrl.enter.prevent="submitQuickNote"
+            ></textarea>
             <small class="hint">{{ tr('capture.fileHint') }}</small>
           </template>
 

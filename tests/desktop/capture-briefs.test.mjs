@@ -267,3 +267,50 @@ test('AC10 & AC12: offline quick capture (text, link, file), write-failure recov
     fs.rmSync(extDir, { recursive: true, force: true });
   }
 });
+
+test('Async deferred-index Quick Capture & incremental warm open avoid main-thread FTS rebuild stalls', async () => {
+  const vault = makeTempDir('oneark-fast-capture-');
+  const store = new WorkspaceStore();
+  try {
+    fs.mkdirSync(path.join(vault, '02-areas/AI技术'), { recursive: true });
+    fs.writeFileSync(
+      path.join(vault, '02-areas/AI技术/笔记A.md'),
+      '# 笔记 A\n\n存量知识库内容用于验证热重开不清空全文索引。\n',
+      'utf-8',
+    );
+    store.open(vault, { mode: 'real' });
+
+    const asyncRes = await store.createQuickCaptureAsync(
+      {
+        requestId: 'async-fast-001',
+        kind: 'text',
+        text: '异步落盘且延迟微任务更新全文索引的灵感记录',
+      },
+      { deferIndex: true },
+    );
+    assert.equal(asyncRes.deduplicated, false);
+    assert.equal(asyncRes.indexPending, false);
+    assert.equal(asyncRes.docs.length, 1);
+    assert.equal(asyncRes.docs[0].isInbox, true);
+    assert.ok(asyncRes.docs[0].capturePreview?.includes('异步落盘且延迟微任务'));
+
+    // Wait one event-loop turn for deferred setImmediate index flush
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(store.getDataDb().getSetting('index_dirty'), false);
+    assert.equal(store.searchWorkbench('异步落盘且延迟微任务').docs.length, 1);
+
+    // Warm rescan when 0 files changed must NOT call replaceAllDocuments on IndexDb
+    let replaceCalled = 0;
+    const origReplace = store.getIndexDb().replaceAllDocuments.bind(store.getIndexDb());
+    store.getIndexDb().replaceAllDocuments = (...args) => {
+      replaceCalled += 1;
+      return origReplace(...args);
+    };
+    store.rescanVault();
+    assert.equal(replaceCalled, 0, 'Warm rescan with healthy indexDb must not rebuild FTS from scratch');
+    assert.equal(store.searchWorkbench('异步落盘且延迟微任务').docs.length, 1);
+  } finally {
+    store.close();
+    fs.rmSync(vault, { recursive: true, force: true });
+  }
+});

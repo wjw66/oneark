@@ -180,3 +180,57 @@ test('config supports defaults, ONEARK_HOME isolation, corruption fallback, upda
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Audit P2: ensureActiveUiBootstrapped ignores Windows metadata files, preserves same-version custom UI, and snapshots before upgrading across appVersion', () => {
+  const tmp = makeTempDir('oneark-ui-upgrade-');
+  const factory041 = path.join(tmp, 'factory-041');
+  const factory042 = path.join(tmp, 'factory-042');
+  const uiDir = path.join(tmp, 'ui');
+  const snapDir = path.join(tmp, 'snapshots');
+
+  fs.mkdirSync(factory041, { recursive: true });
+  fs.writeFileSync(path.join(factory041, 'index.html'), '<h1>0.4.1</h1>', 'utf-8');
+  fs.writeFileSync(path.join(factory041, 'Thumbs.db'), 'win-thumb-noise', 'utf-8');
+
+  fs.mkdirSync(factory042, { recursive: true });
+  fs.writeFileSync(path.join(factory042, 'index.html'), '<h1>0.4.2</h1>', 'utf-8');
+  fs.writeFileSync(path.join(factory042, 'desktop.ini'), '[.ShellClassInfo]', 'utf-8');
+
+  try {
+    const boot = ensureActiveUiBootstrapped(factory041, uiDir, {
+      appVersion: '0.4.1',
+      snapshotsDir: snapDir,
+    });
+    assert.equal(boot.bootstrapped, true);
+    assert.equal(fs.existsSync(path.join(getActiveUiDir(uiDir), 'Thumbs.db')), false);
+
+    // User customizes UI while staying on 0.4.1 -> restart on 0.4.1 preserves customization
+    fs.writeFileSync(path.join(getActiveUiDir(uiDir), 'index.html'), '<h1>0.4.1-user-custom</h1>', 'utf-8');
+    const sameVer = ensureActiveUiBootstrapped(factory041, uiDir, {
+      appVersion: '0.4.1',
+      snapshotsDir: snapDir,
+    });
+    assert.equal(sameVer.synced, false);
+    assert.equal(
+      fs.readFileSync(path.join(getActiveUiDir(uiDir), 'index.html'), 'utf-8'),
+      '<h1>0.4.1-user-custom</h1>',
+    );
+
+    // Upgrading app binary to 0.4.2 snapshots custom 0.4.1 UI and activates 0.4.2 factory UI
+    const upgraded = ensureActiveUiBootstrapped(factory042, uiDir, {
+      appVersion: '0.4.2',
+      snapshotsDir: snapDir,
+    });
+    assert.equal(upgraded.synced, true);
+    assert.ok(upgraded.backupSnapshotId, 'Expected automatic backup snapshot before version upgrade sync');
+    assert.equal(
+      fs.readFileSync(path.join(getActiveUiDir(uiDir), 'index.html'), 'utf-8'),
+      '<h1>0.4.2</h1>',
+    );
+    const snaps = listUiSnapshots(snapDir);
+    assert.equal(snaps.length, 1);
+    assert.match(snaps[0].reason, /auto-before-upgrade-0\.4\.2/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

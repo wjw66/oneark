@@ -23,8 +23,7 @@ export class DemoSeeder {
     if (!forceReset && this.owner.isDemoSeeded()) return;
 
     const now = new Date().toISOString();
-    this.db.exec('BEGIN');
-    try {
+    this.owner.transaction(() => {
       this.db.exec(`
         DELETE FROM command_receipts;
         DELETE FROM dream_runs;
@@ -192,10 +191,6 @@ export class DemoSeeder {
       this.owner.saveContainersCache(DEMO_CONTAINERS);
       this.owner.setMetaValue('workspace_mode', 'demo', now);
       this.owner.setMetaValue('demo_seeded_v3', '1', now);
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    });
   }
 }

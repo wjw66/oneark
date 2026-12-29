@@ -51,6 +51,10 @@ async function verify() {
     path.join(vault, 'report.html'),
     `<!doctype html><html><head><meta charset="utf-8"><title>沙箱报告</title></head><body><h1>HTML 报告</h1><a id="html-to-md" href="./linked-note.md#目标锚点">跳到关联笔记</a> <a id="html-to-web" href="${localArticleUrl}" target="_blank">跳到网页</a></body></html>`,
   );
+  fs.writeFileSync(
+    path.join(vault, 'sample-range.pdf'),
+    '%PDF-1.4\n%OneArk-Range-Smoke-Payload-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ\n%%EOF\n',
+  );
   fs.appendFileSync(
     path.join(vault, 'reference.md'),
     `\n\n[打开HTML报告](./report.html) · [失效链接](./not-here.html)\n`,
@@ -58,6 +62,8 @@ async function verify() {
 
   phase = 'mounting the synthetic vault';
   store.open(vault);
+  const pdfAssetId = store.getWorkbenchSnapshot(false).docs.find((d) => d.relPath === 'sample-range.pdf')?.assetId;
+  assert.ok(pdfAssetId, 'Expected sample-range.pdf to be indexed');
   registerPreviewProtocol(store);
   registerIpcHandlers({
     store,
@@ -197,12 +203,20 @@ async function verify() {
     const paper = area.querySelector('.reader-paper').getBoundingClientRect();
     const outline = area.querySelector('.reader-toc')?.getBoundingClientRect();
     return {
+      width: paper.width,
       offset: (paper.left + paper.right) / 2 - (area.getBoundingClientRect().left + area.clientWidth / 2),
       gap: outline ? outline.left - paper.right : null,
     };
   })()`);
   const docked = await outlineGeometry();
-  assert.ok(Math.abs(docked.offset) < 1 && docked.gap >= 54, JSON.stringify(docked));
+  assert.ok(Math.abs(docked.offset) < 1 && docked.gap >= 54 && docked.width >= 900, JSON.stringify(docked));
+  await viewport(2560, 1440);
+  const docked2k = await outlineGeometry();
+  assert.ok(
+    Math.abs(docked2k.offset) < 1 && docked2k.gap >= 54 && docked2k.width >= 1450,
+    'Focus reader must scale adaptively on 2K/large screens: ' + JSON.stringify(docked2k),
+  );
+  await viewport(1440, 900);
   assert.equal(await run("document.querySelector('.reader-toc [aria-label=\"展开 可展开小节\"]') === null"), true);
   await click('.reader-toc [aria-label="展开 大纲测试"]');
   await click('.workspace .reading-pin');
@@ -258,6 +272,30 @@ async function verify() {
   await wait("document.querySelectorAll('.focus-chrome .reader-tab-pill').length === 5");
   await wait("document.body.innerText.includes('OneArk Popup Tab')");
 
+  // Audit P0-1 & P1: verify SettingsView renders cleanly even while Web Tabs are open, and only 1 WebTabPane host is active
+  assert.ok(
+    (await run("document.querySelectorAll('webview').length")) <= 4,
+    'Live webview instances must be capped and never duplicated across hosts',
+  );
+  await click('#navigation .profile-btn');
+  await wait("Boolean(document.querySelector('.profile-popover'))");
+  await run(`Array.from(document.querySelectorAll('.profile-popover .profile-pop-item')).find(el => el.querySelector('kbd'))?.click()`);
+  await wait("document.body.innerText.includes('偏好设置') && document.body.innerText.includes('显示称呼')");
+  await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  await wait("document.body.innerText.includes('OneArk Popup Tab')");
+
+  // Audit P1: verify streaming HTTP Range 206 Partial Content on oneark-preview://media/ via Chromium net.fetch
+  const rangeResp = await require('electron').net.fetch(
+    `oneark-preview://media/${encodeURIComponent(pdfAssetId)}/sample-range.pdf`,
+    { headers: { Range: 'bytes=0-15' } },
+  );
+  const rangeSlice = await rangeResp.text();
+  assert.equal(rangeResp.status, 206, 'Expected 206 Partial Content from media preview protocol');
+  assert.match(rangeResp.headers.get('content-range') || '', /^bytes 0-15\/\d+$/);
+  assert.equal(rangeResp.headers.get('accept-ranges'), 'bytes');
+  assert.equal(rangeSlice.length, 16);
+  assert.ok(rangeSlice.startsWith('%PDF-1.4'));
+
   // 4. Test tab history back button & closing other tabs back to reference.md
   await click('.focus-chrome .reader-nav-step[aria-label*="后退"]');
   await wait("document.querySelector('.focus-chrome .reader-tab-pill.active')?.innerText.includes('OneArk Web Tab Ready')");
@@ -296,6 +334,9 @@ async function verify() {
   phase = 'checking Files workspace layout and search';
   await run(`Array.from(document.querySelectorAll('.files-main-pane .file-row button.file')).find(el => el.innerText.includes('reference'))?.click()`);
   await verifyChecklist('.files-prose-card .md-prose');
+  await viewport(2560, 1440);
+  const files2kWidth = await run("document.querySelector('.files-prose-card').getBoundingClientRect().width");
+  assert.ok(files2kWidth >= 1450, 'Files inline reader must scale adaptively on 2K/large screens: ' + files2kWidth);
   await verifyNarrowReader('.files-prose-card .md-prose');
   // Verify multi-tab switching inside FilesWorkspace inline reader too!
   await click('.files-prose-card .md-internal-link[data-internal-link="./report.html"]');

@@ -42,7 +42,16 @@ export function useSearch({ currentPage, showNotice }: Options) {
   }
 
   let queryEpoch = 0;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  function clearSearchTimer(): void {
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+  }
+
   async function runSearch(): Promise<void> {
+    clearSearchTimer();
     if (!window.oneark) return;
     const epoch = ++queryEpoch;
     const res = await window.oneark.workbench.search(searchQuery.value, {
@@ -67,6 +76,7 @@ export function useSearch({ currentPage, showNotice }: Options) {
 
   function closeSearch(restoreFocus = false): void {
     if (!searchOpen.value) return;
+    clearSearchTimer();
     queryEpoch++;
     searchOpen.value = false;
     if (restoreFocus) {
@@ -75,9 +85,16 @@ export function useSearch({ currentPage, showNotice }: Options) {
   }
 
   watch([searchQuery, searchIncludeArchived], () => {
-    if (searchOpen.value) {
+    if (!searchOpen.value) return;
+    clearSearchTimer();
+    if (!searchQuery.value.trim()) {
       void runSearch();
+      return;
     }
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      void runSearch();
+    }, 100);
   });
 
   function handleSearchKeydown(event: KeyboardEvent): void {

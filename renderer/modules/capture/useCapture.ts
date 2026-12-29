@@ -1,25 +1,28 @@
 import { type Ref, ref } from 'vue';
-import type { LocaleCode, QuickCaptureKind } from '../../../contracts';
+import type { LocaleCode, QuickCaptureKind, WorkbenchDoc } from '../../../contracts';
+import type { ModalKind } from '../../app/navigation';
 
 interface Options {
   locale: Readonly<Ref<LocaleCode>>;
+  modalKind: Readonly<Ref<ModalKind>>;
   tr: (key: string, params?: Record<string, string | number>) => string;
   showNotice: (
     text: string,
     options?: { tone?: 'info' | 'error'; actionLabel?: string; onAction?: () => void },
   ) => void;
   closeModal: (saved?: boolean) => void;
-  loadAll: () => Promise<void>;
+  applyQuickCaptureDocs: (docs: WorkbenchDoc[]) => void;
   openDocById: (id: string) => Promise<void>;
   switchPrimaryView: (view: 'inbox') => void;
 }
 
 export function useCapture({
   locale,
+  modalKind,
   tr,
   showNotice,
   closeModal,
-  loadAll,
+  applyQuickCaptureDocs,
   openDocById,
   switchPrimaryView,
 }: Options) {
@@ -125,14 +128,17 @@ export function useCapture({
 
       const { docs: createdDocs, deduplicated } = res.data;
       const primary = createdDocs[0];
+      quickSaving.value = false;
       quickDraft.value = '';
       quickUrlDraft.value = '';
       quickTitleDraft.value = '';
       quickFilePaths.value = [];
       quickError.value = '';
       quickRequestId.value = newCaptureRequestId();
-      closeModal(true);
-      await loadAll();
+      applyQuickCaptureDocs(createdDocs);
+      if (modalKind.value === 'quick') {
+        closeModal(true);
+      }
 
       if (res.data.indexPending) {
         showNotice(

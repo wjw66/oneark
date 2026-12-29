@@ -54,6 +54,8 @@ export function migrate(
         created_at TEXT NOT NULL
       );
 
+      CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(created_at DESC);
+
       CREATE TABLE IF NOT EXISTS assets (
         asset_id TEXT PRIMARY KEY,
         rel_path TEXT NOT NULL UNIQUE,
@@ -80,6 +82,9 @@ export function migrate(
 
       CREATE INDEX IF NOT EXISTS idx_assets_container ON assets(container_code);
       CREATE INDEX IF NOT EXISTS idx_assets_missing ON assets(is_missing);
+      CREATE INDEX IF NOT EXISTS idx_assets_capture_req ON assets(capture_request_id) WHERE capture_request_id <> '';
+      CREATE INDEX IF NOT EXISTS idx_assets_sort_order ON assets(sort_order);
+      CREATE INDEX IF NOT EXISTS idx_assets_active_order ON assets(is_missing, sort_order ASC, first_seen_at DESC, mtime_ms DESC);
 
       CREATE TABLE IF NOT EXISTS todos (
         task_id TEXT PRIMARY KEY,

@@ -117,12 +117,19 @@ function styleDiagram(svg: SVGSVGElement, palette: CSSStyleDeclaration, source: 
   }
 }
 
+const observedMermaidEls = new Set<HTMLElement>();
+
 // One observer follows the actual content width, including split view and font adjustments.
 const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
   // Fitting a diagram changes its height. Apply layout updates after the observer's delivery.
   requestAnimationFrame(() => {
     for (const { target, contentRect } of entries) {
-      if (!target.isConnected || !contentRect.width) continue;
+      if (!target.isConnected) {
+        sizes?.unobserve(target);
+        observedMermaidEls.delete(target as HTMLElement);
+        continue;
+      }
+      if (!contentRect.width) continue;
       const width = target.querySelector('svg')?.viewBox.baseVal.width;
       if (!width) continue;
       // Small overflows fit automatically. Preserve the original font size on extra-wide charts.
@@ -165,6 +172,14 @@ function fallback(el: HTMLElement, error: unknown, unavailable = false) {
 }
 
 export function renderMermaidInContainer(container: HTMLElement | null): Promise<void> {
+  if (sizes && observedMermaidEls.size > 0) {
+    for (const prev of observedMermaidEls) {
+      if (!prev.isConnected) {
+        sizes.unobserve(prev);
+        observedMermaidEls.delete(prev);
+      }
+    }
+  }
   const targets = container ? [...container.querySelectorAll<HTMLElement>('.md-mermaid-canvas[data-mermaid-src]')] : [];
   if (!targets.length) return Promise.resolve();
   const batch = Symbol();
@@ -199,6 +214,7 @@ export function renderMermaidInContainer(container: HTMLElement | null): Promise
         }
         styleDiagram(svg, getComputedStyle(el), source);
         sizes?.observe(el);
+        observedMermaidEls.add(el);
         el.dataset.mermaidDone = tone;
         el.classList.add('rendered');
         block.classList.remove('failed');

@@ -1,4 +1,4 @@
-import { computed, ref, type Ref } from 'vue';
+import { computed, ref, watch, type Ref } from 'vue';
 import type { FileTypeCode, WorkbenchBrief, WorkbenchDoc } from '../../../contracts';
 import type { ReadingPoint } from './readingLayout';
 
@@ -93,7 +93,34 @@ export function useReaderTabs(options: {
   const activeTab = computed<ReaderTab | null>(
     () => tabs.value.find((t) => t.tabId === activeTabId.value) ?? null,
   );
-  const webTabs = computed<ReaderTab[]>(() => tabs.value.filter((t) => t.kind === 'web'));
+  const MAX_LIVE_WEB_TABS = 4;
+  const liveWebOrder = ref<string[]>([]);
+
+  watch(
+    activeTab,
+    (cur) => {
+      if (cur?.kind !== 'web') return;
+      const filtered = liveWebOrder.value.filter((id) => id !== cur.tabId);
+      liveWebOrder.value = [cur.tabId, ...filtered].slice(0, MAX_LIVE_WEB_TABS);
+    },
+    { immediate: true, flush: 'sync' },
+  );
+
+  watch(
+    tabs,
+    (list) => {
+      const validWebIds = new Set(list.filter((t) => t.kind === 'web').map((t) => t.tabId));
+      if (liveWebOrder.value.some((id) => !validWebIds.has(id))) {
+        liveWebOrder.value = liveWebOrder.value.filter((id) => validWebIds.has(id));
+      }
+    },
+    { flush: 'sync' },
+  );
+
+  const webTabs = computed<ReaderTab[]>(() => {
+    const liveSet = new Set(liveWebOrder.value);
+    return tabs.value.filter((t) => t.kind === 'web' && liveSet.has(t.tabId));
+  });
 
   const canStepBack = computed(() => visitCursor.value > 0);
   const canStepForward = computed(
@@ -474,6 +501,7 @@ export function useReaderTabs(options: {
 
   function closeAllTabs(): void {
     tabs.value = [];
+    liveWebOrder.value = [];
     activeTabId.value = null;
     visitHistory.value = [];
     visitCursor.value = -1;
@@ -481,6 +509,7 @@ export function useReaderTabs(options: {
 
   function resetAllTabState(): void {
     tabs.value = [];
+    liveWebOrder.value = [];
     activeTabId.value = null;
     visitHistory.value = [];
     visitCursor.value = -1;

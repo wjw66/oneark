@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BrowserWindow, Tray, app, dialog, globalShortcut, shell } from 'electron';
+import { isPathInside } from '../core/vault/path';
 import { getDemoVaultDir, getOneArkHomeDir, loadConfig, parseVaultArg, updateConfig } from './config';
 import { UiEscapeHatch } from './escape-hatch';
 import { registerIpcHandlers } from './ipc';
@@ -230,7 +232,10 @@ function loadActiveUiIntoWindow(): void {
   }
 
   try {
-    ensureActiveUiBootstrapped(getFactoryUiDir(), config.uiDir);
+    ensureActiveUiBootstrapped(getFactoryUiDir(), config.uiDir, {
+      appVersion: app.getVersion(),
+      snapshotsDir: config.uiSnapshotsDir,
+    });
     const resolved = resolveActiveUiEntry(config.uiDir);
     activeBuildId = resolved.buildId;
     escapeHatch?.armProbe();
@@ -251,7 +256,7 @@ function performRollbackAndReload(snapshotId?: string): void {
 
 function performFactoryResetAndReload(): void {
   try {
-    resetUiToFactory(getFactoryUiDir(), config.uiDir, config.uiSnapshotsDir);
+    resetUiToFactory(getFactoryUiDir(), config.uiDir, config.uiSnapshotsDir, app.getVersion());
     loadActiveUiIntoWindow();
   } catch (err) {
     void dialog.showErrorBox('恢复出厂界面失败', err instanceof Error ? err.message : String(err));
@@ -356,8 +361,8 @@ function createMainWindow(): void {
       const parsed = new URL(targetUrl);
       if (parsed.protocol === 'file:') {
         const activeDir = path.resolve(getActiveUiDir(config.uiDir));
-        const targetPath = path.resolve(decodeURIComponent(parsed.pathname));
-        if (targetPath === activeDir || targetPath.startsWith(`${activeDir}${path.sep}`)) {
+        const targetPath = path.resolve(fileURLToPath(parsed));
+        if (targetPath === activeDir || isPathInside(activeDir, targetPath)) {
           return;
         }
       }
@@ -445,7 +450,10 @@ if (!gotSingleInstanceLock) {
 
     if (!process.env.ONEARK_DEV_SERVER_URL) {
       try {
-        const boot = ensureActiveUiBootstrapped(getFactoryUiDir(), config.uiDir);
+        const boot = ensureActiveUiBootstrapped(getFactoryUiDir(), config.uiDir, {
+          appVersion: app.getVersion(),
+          snapshotsDir: config.uiSnapshotsDir,
+        });
         activeBuildId = boot.buildId;
       } catch (err) {
         console.warn('[OneArk] Initial UI bootstrap deferred to escape hatch:', err);

@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { DatabaseSync } from 'node:sqlite';
 import type {
   BackupResult,
   CaptureDigestRecord,
@@ -38,7 +39,7 @@ import type {
   WorkspaceHealth,
   WorkspaceMode,
 } from '../types';
-import { resolveVaultFilePath } from '../vault/path';
+import { isPathInside, resolveVaultFilePath } from '../vault/path';
 import { syncRealVault } from '../vault/sync';
 import {
   discoverBriefDirSuggestions,
@@ -46,7 +47,7 @@ import {
   normalizeBriefSourceDirs,
   readDiskBriefHtml,
 } from '../storage/brief-discovery';
-import { DataDb, StorageError } from '../storage/data-db';
+import { DataDb, StorageError, type PersistedAssetRecord } from '../storage/data-db';
 import { IndexDb } from '../storage/index-db';
 import { MemoryService } from '../modules/memory/service';
 
@@ -69,7 +70,83 @@ const MEDIA_MIME_BY_EXT: Record<string, string> = {
   '.bmp': 'image/bmp',
   '.ico': 'image/x-icon',
   '.pdf': 'application/pdf',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
 };
+
+function readPriorDiskScanSeed(realVaultRoot: string): PersistedAssetRecord[] {
+  try {
+    const arkDir = path.join(realVaultRoot, '.ark');
+    const dataDbPath = path.join(arkDir, 'data.db');
+    const indexDbPath = path.join(arkDir, 'index.db');
+    if (!fs.existsSync(dataDbPath) || !fs.existsSync(indexDbPath)) return [];
+    if (
+      fs.lstatSync(arkDir, { throwIfNoEntry: false })?.isSymbolicLink() ||
+      fs.lstatSync(dataDbPath, { throwIfNoEntry: false })?.isSymbolicLink() ||
+      fs.lstatSync(indexDbPath, { throwIfNoEntry: false })?.isSymbolicLink()
+    ) {
+      return [];
+    }
+    const db = new DatabaseSync(dataDbPath, { readOnly: true });
+    try {
+      const rows = db
+        .prepare(
+          `SELECT asset_id, rel_path, title, container_code, container_label, semantic_role,
+                  file_type_code, size_bytes, mtime_ms, fs_ino, fingerprint,
+                  CASE WHEN length(body) > 0 THEN 1 ELSE 0 END AS has_body,
+                  first_seen_at, last_seen_at, display_time_hint
+           FROM assets
+           WHERE is_inbox = 0 AND is_missing = 0`,
+        )
+        .all() as Array<{
+        asset_id: string;
+        rel_path: string;
+        title: string;
+        container_code: string;
+        container_label: string;
+        semantic_role: SemanticRoleCode;
+        file_type_code: FileTypeCode;
+        size_bytes: number;
+        mtime_ms: number;
+        fs_ino: string;
+        fingerprint: string;
+        has_body: number;
+        first_seen_at: string;
+        last_seen_at: string;
+        display_time_hint: string | null;
+      }>;
+      return rows.map((r) => ({
+        assetId: r.asset_id,
+        relPath: r.rel_path,
+        title: r.title,
+        containerCode: r.container_code,
+        containerLabel: r.container_label,
+        semanticRole: r.semantic_role,
+        fileTypeCode: r.file_type_code,
+        sizeBytes: Number(r.size_bytes),
+        mtimeMs: Number(r.mtime_ms),
+        fsIno: r.fs_ino || '',
+        fingerprint: r.fingerprint,
+        body: '',
+        hasBody: r.has_body === 1,
+        isInbox: false,
+        isMissing: false,
+        firstSeenAt: r.first_seen_at,
+        lastSeenAt: r.last_seen_at,
+        displayTimeHint: r.display_time_hint ?? undefined,
+      }));
+    } finally {
+      db.close();
+    }
+  } catch {
+    return [];
+  }
+}
 
 interface MountOptions {
   mode?: WorkspaceMode;
@@ -93,7 +170,8 @@ export class WorkspaceStore {
       throw new StorageError('VAULT_NOT_DIRECTORY', `路径不是文件夹: ${resolved}`);
     }
     const root = fs.realpathSync(resolved);
-    const report = await scanInBackground(root, [], [], null, []);
+    const priorSeed = readPriorDiskScanSeed(root);
+    const report = await scanInBackground(root, priorSeed, [], null, []);
     let currentRoot: string;
     try {
       currentRoot = fs.realpathSync(resolved);
@@ -250,30 +328,44 @@ export class WorkspaceStore {
     );
   }
 
+  private activeRescanPromise: Promise<RescanResult> | null = null;
+
   async rescanInBackground() {
     const db = this.getDataDb();
     if (db.getMode() !== 'real') return this.rescanVault();
-    const epoch = ++this.syncEpoch;
-    const report = await scanInBackground(this.vaultPath, [], [], null, []);
-    if (db !== this.dataDb || epoch !== this.syncEpoch)
-      throw new StorageError('STALE_SCAN', '资料已变化，请重新扫描');
-    return this.rescanVault(report);
+    const mountAtStart = this.mountEpoch;
+    const vaultAtStart = this.vaultPath;
+    const task = (async () => {
+      const report = await scanInBackground(vaultAtStart, [], [], null, []);
+      if (db !== this.dataDb || mountAtStart !== this.mountEpoch)
+        throw new StorageError('STALE_SCAN', '资料已变化，请重新扫描');
+      return this.rescanVault(report);
+    })();
+    this.activeRescanPromise = task;
+    try {
+      return await task;
+    } finally {
+      if (this.activeRescanPromise === task) {
+        this.activeRescanPromise = null;
+      }
+    }
   }
 
   rescanVault(report?: import('../vault/scanner').ScanReport): RescanResult {
     this.syncEpoch++;
+    this.cachedCatalogExtras = null;
     const dataDb = this.getDataDb();
     const indexDb = this.getIndexDb();
     if (dataDb.getMode() === 'demo') {
       this.syncDocsToIndex();
       const now = new Date().toISOString();
-      const docs = dataDb.listDocs();
+      const docCount = dataDb.countActiveAssets();
       const summary: ScanSummary = {
         scannedAt: now,
         elapsedMs: 0,
         isBaselineScan: false,
-        totalPhysicalFiles: docs.length,
-        totalSupported: docs.length,
+        totalPhysicalFiles: docCount,
+        totalSupported: docCount,
         newlyDiscovered: 0,
         renamedCount: 0,
         missingCount: 0,
@@ -343,6 +435,11 @@ export class WorkspaceStore {
     return this.indexDb;
   }
 
+  isReadOnly(): boolean {
+    if (!this.dataDb || this.dataDb.getMode() !== 'real') return false;
+    return this.checkReadOnly();
+  }
+
   private checkReadOnly(): boolean {
     if (!this.vaultPath || !this.arkDir) return false;
     try {
@@ -387,12 +484,11 @@ export class WorkspaceStore {
 
     try {
       const realVault = fs.realpathSync(this.vaultPath);
-      const vaultPrefix = realVault.endsWith(path.sep) ? realVault : `${realVault}${path.sep}`;
       for (const c of projectContainers) {
         const absDir = path.resolve(realVault, c.relPath);
         if (!fs.existsSync(absDir)) continue;
         const realDir = fs.realpathSync(absDir);
-        if (realDir !== realVault && !realDir.startsWith(vaultPrefix)) continue;
+        if (realDir !== realVault && !isPathInside(realVault, realDir)) continue;
 
         let entries: fs.Dirent[];
         try {
@@ -418,6 +514,15 @@ export class WorkspaceStore {
   }
 
   private briefCache = new Map<string, WorkbenchBrief>();
+  private cachedCatalogExtras: {
+    key: string;
+    value: {
+      briefs: WorkbenchBrief[];
+      briefSourceDirs: string[];
+      recommendedBriefDirs: WorkbenchSnapshot['recommendedBriefDirs'];
+      projectSuggestions: string[];
+    };
+  } | null = null;
 
   getWorkbenchSnapshot(includeBody = true): WorkbenchSnapshot {
     const dataDb = this.getDataDb();
@@ -453,6 +558,12 @@ export class WorkspaceStore {
     >,
   ) {
     const isReal = snap.mode === 'real' && Boolean(this.vaultPath);
+    const cacheKey = isReal
+      ? `${this.vaultPath}|${snap.sampleDay}|${this.syncEpoch}|${snap.docs.length}|${snap.containers.length}|${JSON.stringify(snap.briefSourceDirs)}`
+      : '';
+    if (isReal && this.cachedCatalogExtras?.key === cacheKey) {
+      return this.cachedCatalogExtras.value;
+    }
 
     let briefs = snap.briefs;
     let briefSourceDirs = snap.briefSourceDirs;
@@ -475,12 +586,16 @@ export class WorkspaceStore {
       this.briefCache.set(b.briefId, b);
     }
 
-    return {
+    const result = {
       briefs,
       briefSourceDirs,
       recommendedBriefDirs,
       projectSuggestions: this.discoverProjectSuggestions(snap.containers),
     };
+    if (isReal) {
+      this.cachedCatalogExtras = { key: cacheKey, value: result };
+    }
+    return result;
   }
 
   getBriefHtmlPreview(briefId: string): string | null {
@@ -519,6 +634,7 @@ export class WorkspaceStore {
     const existing = normalizeBriefSourceDirs(this.vaultPath, dataDb.getBriefSourceDirs());
     const merged = normalizeBriefSourceDirs(this.vaultPath, [...existing, ...normalizedNew]);
     dataDb.setBriefSourceDirs(merged);
+    this.cachedCatalogExtras = null;
     return merged;
   }
 
@@ -531,6 +647,7 @@ export class WorkspaceStore {
     const existing = normalizeBriefSourceDirs(this.vaultPath, dataDb.getBriefSourceDirs());
     const next = existing.filter((d) => d.toLowerCase() !== target);
     dataDb.setBriefSourceDirs(next);
+    this.cachedCatalogExtras = null;
     return next;
   }
 
@@ -544,8 +661,7 @@ export class WorkspaceStore {
         const resolved = path.resolve(realVault, doc.relPath);
         if (fs.existsSync(resolved)) {
           const realFile = fs.realpathSync(resolved);
-          const vaultPrefix = realVault.endsWith(path.sep) ? realVault : `${realVault}${path.sep}`;
-          if (realFile.startsWith(vaultPrefix)) {
+          if (isPathInside(realVault, realFile)) {
             return fs.readFileSync(realFile, 'utf-8');
           }
         }
@@ -572,6 +688,18 @@ export class WorkspaceStore {
       this.getDataDb(),
       this.getIndexDb(),
     ).createQuickCapture(input);
+  }
+
+  createQuickCaptureAsync(
+    input: QuickCaptureInput,
+    options?: { deferIndex?: boolean },
+  ): Promise<QuickCaptureResult> {
+    return new CaptureService(
+      this.vaultPath,
+      this.arkDir,
+      this.getDataDb(),
+      this.getIndexDb(),
+    ).createQuickCaptureAsync(input, options);
   }
 
   setDocReadStatus(assetId: string, read: boolean): void {
@@ -679,8 +807,7 @@ export class WorkspaceStore {
       const resolved = path.resolve(realVault, doc.relPath);
       if (!fs.existsSync(resolved)) return null;
       const realFile = fs.realpathSync(resolved);
-      const vaultPrefix = realVault.endsWith(path.sep) ? realVault : `${realVault}${path.sep}`;
-      if (!realFile.startsWith(vaultPrefix)) return null;
+      if (!isPathInside(realVault, realFile)) return null;
       const ext = path.extname(realFile).toLowerCase();
       const mimeType = MEDIA_MIME_BY_EXT[ext];
       if (!mimeType) return null;
@@ -698,6 +825,10 @@ export class WorkspaceStore {
   private syncEpoch = 0;
   async syncInBackground(paths: string[] = []) {
     const db = this.getDataDb();
+    if (this.activeRescanPromise) {
+      await this.activeRescanPromise.catch(() => undefined);
+      if (this.dataDb !== db) return { changed: false, event: null };
+    }
     const epoch = ++this.syncEpoch;
     const scan = await scanInBackground(
       this.vaultPath,
@@ -706,7 +837,9 @@ export class WorkspaceStore {
       db.getScanSummary(),
       db.getSetting<string[]>('top_level_dirs') ?? [],
     );
-    if (this.dataDb !== db || epoch !== this.syncEpoch) return { changed: false, event: null };
+    if (this.dataDb !== db || epoch !== this.syncEpoch || this.activeRescanPromise) {
+      return { changed: false, event: null };
+    }
     return this.syncFromWatcher(scan);
   }
 
@@ -741,6 +874,9 @@ export class WorkspaceStore {
       changes.updatedIds.length > 0 ||
       changes.renamed.length > 0 ||
       changes.missingIds.length > 0;
+    if (changed) {
+      this.cachedCatalogExtras = null;
+    }
     return { changed, event: changed ? changes : null };
   }
 
@@ -897,6 +1033,8 @@ export class WorkspaceStore {
   close(): void {
     this.mountEpoch++;
     this.syncEpoch++;
+    this.activeRescanPromise = null;
+    this.cachedCatalogExtras = null;
     this.briefCache.clear();
     this.indexDb?.close();
     this.dataDb?.close();

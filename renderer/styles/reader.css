@@ -195,29 +195,35 @@ html:has(.workspace[data-immersive]) {
 }
 
 .reader-stage {
-  --reader-paper-width: 760px;
-  --reader-toc-width: clamp(168px, 14vw, 216px);
+  --reader-paper-target: clamp(840px, 72vw, 1560px);
+  --reader-paper-width: var(--reader-paper-target);
+  --reader-toc-width: clamp(168px, 12.5vw, 240px);
   position: relative;
-  width: min(100% - 48px, 1700px);
-  margin: clamp(22px, 3.6vw, 44px) auto 72px;
+  width: min(100% - clamp(32px, 3vw, 64px), 2480px);
+  margin: clamp(20px, 2.8vw, 38px) auto 72px;
   display: grid;
   justify-items: center;
   align-items: start;
 }
 
 .reader-stage.wide {
-  --reader-paper-width: 920px;
+  --reader-paper-target: clamp(980px, 86vw, 1960px);
 }
 
 @media (width > 1280px) {
   .reader-stage:has(> .reader-toc) {
-    /* Equal side columns keep the paper centred even when the outline is open. */
-    grid-template-columns: minmax(var(--reader-toc-width), 1fr) minmax(0, var(--reader-paper-width)) minmax(var(--reader-toc-width), 1fr);
-    column-gap: clamp(44px, 4vw, 64px);
+    --reader-col-gap: clamp(56px, 3.8vw, 68px);
+    /* Equal side columns keep the paper centred even when the outline is open, while preserving >=56px TOC gap. */
+    grid-template-columns:
+      minmax(var(--reader-toc-width), 1fr)
+      minmax(0, min(var(--reader-paper-target), calc(100% - 2 * var(--reader-toc-width) - 2 * var(--reader-col-gap))))
+      minmax(var(--reader-toc-width), 1fr);
+    column-gap: var(--reader-col-gap);
   }
 
   .reader-stage:has(> .reader-toc) > .reader-paper {
     grid-column: 2;
+    max-width: 100%;
   }
 
   .reader-stage > .reader-toc {
@@ -445,13 +451,13 @@ html:has(.workspace[data-immersive]) {
 }
 
 .workspace-body {
-  width: min(100% - 32px, 1040px);
-  margin: clamp(24px, 5vw, 56px) auto 48px;
+  width: min(100% - 32px, clamp(960px, 76vw, 1560px));
+  margin: clamp(24px, 4vw, 56px) auto 48px;
   min-width: 0;
 }
 
 .workspace.reader .workspace-body {
-  width: min(100% - 36px, 740px);
+  width: min(100% - 36px, clamp(840px, 72vw, 1560px));
 }
 
 .workspace-body h1 {

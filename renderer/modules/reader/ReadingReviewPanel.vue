@@ -270,14 +270,14 @@ const status = (row: ReadingReviewView) => due(row) ? t('到期可回顾', 'Due'
       <p v-if="error" role="alert" class="favorites-error">{{ error }}</p>
       <button v-if="error" type="button" class="link" :disabled="loading || saving" @click="refresh">{{ t('刷新回顾', 'Refresh') }}</button>
       <form v-if="!attempt" class="project-verification-form" @submit.prevent="recordAnswer">
-        <fieldset :disabled="readOnly || saving || loading">
+        <fieldset :disabled="readOnly">
           <label>{{ t('先写下你的理解', 'Write your understanding first') }}
             <textarea id="reading-review-answer" v-model="answer" rows="5" maxlength="8000" required />
           </label>
           <label>{{ t('需验证的判断（可选）', 'Claim to verify (optional)') }}
             <input id="reading-review-claim" v-model="claim" maxlength="240" />
           </label>
-          <button type="submit" class="btn primary">{{ t('保存理解并对照', 'Save response and compare') }}</button>
+          <button type="submit" class="btn primary" :disabled="readOnly || saving || loading">{{ t('保存理解并对照', 'Save response and compare') }}</button>
         </fieldset>
       </form>
       <template v-else>
@@ -309,7 +309,7 @@ const status = (row: ReadingReviewView) => due(row) ? t('到期可回顾', 'Due'
           <dt v-if="attempt.nextDate">{{ t('下次回顾', 'Next review') }}</dt><dd v-if="attempt.nextDate">{{ attempt.nextDate }}</dd>
         </dl>
         <form v-else-if="selected.status === 'feedback' && selected.attempts.at(-1)?.id === attempt.id" class="project-verification-form" @submit.prevent="recordFeedback">
-          <fieldset :disabled="readOnly || saving || loading">
+          <fieldset :disabled="readOnly">
             <div class="reading-feedback-fields">
               <label v-for="[key, zh, en] in fields" :key="key">{{ t(zh, en) }}
                 <textarea :id="`reading-feedback-${key}`" v-model="feedback[key]" rows="2" maxlength="1500" />
@@ -318,7 +318,7 @@ const status = (row: ReadingReviewView) => due(row) ? t('到期可回顾', 'Due'
             <label>{{ t('下次回顾（可选）', 'Next review (optional)') }}
               <input id="reading-review-next-date" v-model="nextDate" type="date" />
             </label>
-            <button type="submit" class="btn primary">{{ t('保存对照反馈', 'Save comparison feedback') }}</button>
+            <button type="submit" class="btn primary" :disabled="readOnly || saving || loading">{{ t('保存对照反馈', 'Save comparison feedback') }}</button>
           </fieldset>
         </form>
       </template>

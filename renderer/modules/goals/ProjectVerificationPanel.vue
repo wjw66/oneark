@@ -150,7 +150,7 @@ const docLabel = (doc: VerificationDocument) => available.value.get(doc.assetId)
     </div>
     <p v-if="error" role="alert" class="favorites-error">{{ error }}</p>
     <form v-if="createDraft" class="project-verification-form" @submit.prevent="create">
-      <fieldset :disabled="saving || readOnly">
+      <fieldset :disabled="readOnly">
         <label>{{ tr('来源记录', 'Source record') }}
           <select id="verification-source" v-model="createDraft.sourceId" :disabled="!!createDraft.readingReview" required>
             <option value="" disabled>{{ tr('选择项目内的回归记录或复盘', 'Choose a regression record or review') }}</option>
@@ -162,7 +162,7 @@ const docLabel = (doc: VerificationDocument) => available.value.get(doc.assetId)
           <textarea id="verification-criterion" v-model="createDraft.criterion" rows="2" maxlength="1500" required />
         </label>
         <div class="flex">
-          <button type="submit" class="btn primary">{{ tr('保存待验证', 'Save check') }}</button>
+          <button type="submit" class="btn primary" :disabled="saving || readOnly">{{ tr('保存待验证', 'Save check') }}</button>
           <button type="button" class="btn" @click="closeDraft">{{ tr('取消', 'Cancel') }}</button>
         </div>
       </fieldset>
@@ -198,7 +198,7 @@ const docLabel = (doc: VerificationDocument) => available.value.get(doc.assetId)
           </button>
         </div>
         <form v-if="outcomeDraft?.id === entry.id" class="project-verification-form" @submit.prevent="record">
-          <fieldset :disabled="saving || readOnly">
+          <fieldset :disabled="readOnly">
             <label>{{ tr('验证结论', 'Outcome') }}
               <select id="verification-outcome" v-model="outcomeDraft.outcome" required>
                 <option value="" disabled>{{ tr('选择结论', 'Choose outcome') }}</option>
@@ -219,7 +219,7 @@ const docLabel = (doc: VerificationDocument) => available.value.get(doc.assetId)
               </select>
             </label>
             <div class="flex">
-              <button type="submit" class="btn primary">{{ tr('保存实测结果', 'Save outcome') }}</button>
+              <button type="submit" class="btn primary" :disabled="saving || readOnly">{{ tr('保存实测结果', 'Save outcome') }}</button>
               <button type="button" class="btn" @click="closeDraft">{{ tr('取消', 'Cancel') }}</button>
             </div>
           </fieldset>

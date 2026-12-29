@@ -8,12 +8,34 @@ const BUILD_STAMP_FILE = '.build-stamp.json';
 const SNAPSHOT_META_FILE = 'snapshot.json';
 const SNAPSHOT_PAYLOAD_DIR = 'payload';
 const DEFAULT_MAX_SNAPSHOTS = 30;
+const IGNORED_UI_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
 
 import { UiSecurityError, isPathInside } from '../core/vault/path';
 export { UiSecurityError, resolveVaultFilePath } from '../core/vault/path';
 interface BuildStamp {
   factoryBuildId: string;
+  appVersion?: string;
   syncedAt: string;
+}
+
+function renameWithRetrySync(src: string, dest: string): void {
+  const retryCodes = new Set(['EPERM', 'EACCES', 'EBUSY']);
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      fs.renameSync(src, dest);
+      return;
+    } catch (err) {
+      lastErr = err;
+      const code = (err as NodeJS.ErrnoException)?.code ?? '';
+      if (!retryCodes.has(code) || attempt === 4) throw err;
+      const waitUntil = Date.now() + 25 * (attempt + 1);
+      while (Date.now() < waitUntil) {
+        // brief synchronous backoff for Windows file indexers / AV scanners
+      }
+    }
+  }
+  throw lastErr;
 }
 
 export function getActiveUiDir(uiDir: string): string {
@@ -29,7 +51,7 @@ export function computeDirectoryFingerprint(dirPath: string): string {
       .readdirSync(currentDir, { withFileTypes: true })
       .sort((a, b) => a.name.localeCompare(b.name));
     for (const dirent of entries) {
-      if (dirent.name === '.DS_Store' || dirent.name === BUILD_STAMP_FILE) continue;
+      if (IGNORED_UI_FILES.has(dirent.name) || dirent.name === BUILD_STAMP_FILE) continue;
       const abs = path.join(currentDir, dirent.name);
       const rel = relBase ? `${relBase}/${dirent.name}` : dirent.name;
       if (dirent.isDirectory()) {
@@ -58,6 +80,7 @@ function readBuildStamp(activeDir: string): BuildStamp | null {
     if (typeof parsed.factoryBuildId === 'string' && parsed.factoryBuildId.trim()) {
       return {
         factoryBuildId: parsed.factoryBuildId.trim(),
+        appVersion: typeof parsed.appVersion === 'string' && parsed.appVersion.trim() ? parsed.appVersion.trim() : undefined,
         syncedAt: typeof parsed.syncedAt === 'string' ? parsed.syncedAt : '',
       };
     }
@@ -67,9 +90,10 @@ function readBuildStamp(activeDir: string): BuildStamp | null {
   return null;
 }
 
-function writeBuildStamp(activeDir: string, factoryBuildId: string): void {
+function writeBuildStamp(activeDir: string, factoryBuildId: string, appVersion?: string): void {
   const stamp: BuildStamp = {
     factoryBuildId,
+    ...(appVersion ? { appVersion } : {}),
     syncedAt: new Date().toISOString(),
   };
   fs.writeFileSync(path.join(activeDir, BUILD_STAMP_FILE), `${JSON.stringify(stamp, null, 2)}\n`, 'utf-8');
@@ -78,7 +102,14 @@ function writeBuildStamp(activeDir: string, factoryBuildId: string): void {
 export function ensureActiveUiBootstrapped(
   factoryUiDir: string,
   uiDir: string,
-): { bootstrapped: boolean; synced: boolean; activeDir: string; buildId: string } {
+  options?: { appVersion?: string; snapshotsDir?: string },
+): {
+  bootstrapped: boolean;
+  synced: boolean;
+  backupSnapshotId?: string | null;
+  activeDir: string;
+  buildId: string;
+} {
   if (!fs.existsSync(path.join(factoryUiDir, 'index.html'))) {
     throw new UiSecurityError(
       'FACTORY_UI_MISSING',
@@ -86,24 +117,54 @@ export function ensureActiveUiBootstrapped(
     );
   }
 
+  const appVersion = options?.appVersion?.trim() || undefined;
   const activeDir = getActiveUiDir(uiDir);
   const factoryBuildId = computeDirectoryFingerprint(factoryUiDir);
   const activeEntry = path.join(activeDir, 'index.html');
 
   if (!fs.existsSync(activeEntry)) {
     replaceDirectorySafely(factoryUiDir, activeDir);
-    writeBuildStamp(activeDir, factoryBuildId);
+    writeBuildStamp(activeDir, factoryBuildId, appVersion);
     return { bootstrapped: true, synced: false, activeDir, buildId: factoryBuildId };
   }
 
   const stamp = readBuildStamp(activeDir);
   const currentBuildId = computeDirectoryFingerprint(activeDir);
 
-  // Auto-sync only when the active slot has not been modified outside factory builds.
-  if (stamp && currentBuildId === stamp.factoryBuildId && factoryBuildId !== stamp.factoryBuildId) {
+  // Auto-sync when the active slot has not been modified outside factory builds.
+  if (stamp && currentBuildId === stamp.factoryBuildId) {
+    if (factoryBuildId !== stamp.factoryBuildId) {
+      replaceDirectorySafely(factoryUiDir, activeDir);
+      writeBuildStamp(activeDir, factoryBuildId, appVersion);
+      return { bootstrapped: false, synced: true, activeDir, buildId: factoryBuildId };
+    }
+    if (appVersion && stamp.appVersion !== appVersion) {
+      writeBuildStamp(activeDir, factoryBuildId, appVersion);
+    }
+    return { bootstrapped: false, synced: false, activeDir, buildId: currentBuildId };
+  }
+
+  // When the packaged app version upgrades and the active slot differs from the new factory UI,
+  // snapshot the user's customized UI first and then sync the new version's UI so features/IPC stay compatible.
+  if (appVersion && factoryBuildId !== currentBuildId && (!stamp || stamp.appVersion !== appVersion)) {
+    let backupSnapshotId: string | null = null;
+    if (options?.snapshotsDir) {
+      try {
+        const snap = createUiSnapshot(uiDir, options.snapshotsDir, `auto-before-upgrade-${appVersion}`);
+        backupSnapshotId = snap.snapshotId;
+      } catch {
+        backupSnapshotId = null;
+      }
+    }
     replaceDirectorySafely(factoryUiDir, activeDir);
-    writeBuildStamp(activeDir, factoryBuildId);
-    return { bootstrapped: false, synced: true, activeDir, buildId: factoryBuildId };
+    writeBuildStamp(activeDir, factoryBuildId, appVersion);
+    return {
+      bootstrapped: false,
+      synced: true,
+      backupSnapshotId,
+      activeDir,
+      buildId: factoryBuildId,
+    };
   }
 
   return { bootstrapped: false, synced: false, activeDir, buildId: currentBuildId };
@@ -245,6 +306,7 @@ export function resetUiToFactory(
   factoryUiDir: string,
   uiDir: string,
   snapshotsDir: string,
+  appVersion?: string,
 ): { backupSnapshotId: string | null; buildId: string } {
   if (!fs.existsSync(path.join(factoryUiDir, 'index.html'))) {
     throw new UiSecurityError('FACTORY_UI_MISSING', `出厂界面构建产物不存在: ${factoryUiDir}`);
@@ -263,7 +325,7 @@ export function resetUiToFactory(
 
   const factoryBuildId = computeDirectoryFingerprint(factoryUiDir);
   replaceDirectorySafely(factoryUiDir, activeDir);
-  writeBuildStamp(activeDir, factoryBuildId);
+  writeBuildStamp(activeDir, factoryBuildId, appVersion?.trim() || undefined);
 
   return { backupSnapshotId, buildId: factoryBuildId };
 }
@@ -273,7 +335,7 @@ function copyDirectorySync(srcDir: string, destDir: string): number {
   let count = 0;
   const entries = fs.readdirSync(srcDir, { withFileTypes: true });
   for (const dirent of entries) {
-    if (dirent.name === '.DS_Store') continue;
+    if (IGNORED_UI_FILES.has(dirent.name)) continue;
     const srcPath = path.join(srcDir, dirent.name);
     const destPath = path.join(destDir, dirent.name);
     if (dirent.isDirectory()) {
@@ -296,12 +358,12 @@ function replaceDirectorySafely(srcDir: string, targetDir: string): void {
 
   try {
     if (fs.existsSync(targetDir)) {
-      fs.renameSync(targetDir, oldDir);
+      renameWithRetrySync(targetDir, oldDir);
     }
-    fs.renameSync(stageDir, targetDir);
+    renameWithRetrySync(stageDir, targetDir);
   } catch (err) {
     if (!fs.existsSync(targetDir) && fs.existsSync(oldDir)) {
-      fs.renameSync(oldDir, targetDir);
+      renameWithRetrySync(oldDir, targetDir);
     }
     if (fs.existsSync(stageDir)) {
       fs.rmSync(stageDir, { recursive: true, force: true });

@@ -99,7 +99,6 @@ export function useReviews({
       }
       const d = res.data;
       await refreshWorkbench();
-      await loadDreamState();
       if (d.scannedFiles === 0) {
         showNotice(
           locale.value === 'en-US'
@@ -141,7 +140,6 @@ export function useReviews({
       if (res.data.canceled || !res.data.result) return;
       const r = res.data.result;
       await refreshWorkbench();
-      await loadDreamState();
       showNotice(
         locale.value === 'en-US'
           ? `Imported run ${r.runId}: ${r.acceptedArtifacts} artifact(s), ${r.acceptedProposals} proposal(s)`
@@ -165,7 +163,6 @@ export function useReviews({
       }
       const data = res.data;
       await refreshWorkbench();
-      await loadDreamState();
       if (data.updatedRelPath?.startsWith('01-personal/')) {
         await refreshMemory();
       }
@@ -209,7 +206,6 @@ export function useReviews({
         return;
       }
       await refreshWorkbench();
-      await loadDreamState();
       await refreshMemory();
       showNotice(
         locale.value === 'en-US' ? 'Change rolled back to snapshot' : '已撤销并恢复至审批前快照',

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BriefDirSuggestion, DirectoryContainer, WorkbenchBrief, WorkbenchDoc } from '../types';
+import { isPathInside } from '../vault/path';
 
 const IGNORED_DIRS = new Set([
   '.ark',
@@ -73,6 +74,9 @@ interface ParsedHtmlHead {
   title: string;
 }
 
+const HTML_HEAD_CACHE_MAX = 2000;
+const htmlHeadCache = new Map<string, { mtimeMs: number; parsed: ParsedHtmlHead }>();
+
 function decodeHtmlEntities(raw: string): string {
   return raw
     .replace(/&amp;/gi, '&')
@@ -102,7 +106,13 @@ function parseMetaContent(head: string, metaName: string): string {
   return mB ? decodeHtmlEntities(mB[1]) : '';
 }
 
-function parseHtmlHeadFast(absPath: string): ParsedHtmlHead {
+function parseHtmlHeadFast(absPath: string, mtimeMs?: number): ParsedHtmlHead {
+  if (typeof mtimeMs === 'number' && mtimeMs > 0) {
+    const cached = htmlHeadCache.get(absPath);
+    if (cached && cached.mtimeMs === mtimeMs) {
+      return cached.parsed;
+    }
+  }
   let chunk = '';
   try {
     const fd = fs.openSync(absPath, 'r');
@@ -129,7 +139,15 @@ function parseHtmlHeadFast(absPath: string): ParsedHtmlHead {
     if (h1Match) title = decodeHtmlEntities(h1Match[1].replace(/<[^>]+>/g, ''));
   }
 
-  return { onearkType, onearkDate, onearkDomain, title };
+  const parsed = { onearkType, onearkDate, onearkDomain, title };
+  if (typeof mtimeMs === 'number' && mtimeMs > 0) {
+    if (htmlHeadCache.size >= HTML_HEAD_CACHE_MAX) {
+      const oldestKey = htmlHeadCache.keys().next().value;
+      if (oldestKey) htmlHeadCache.delete(oldestKey);
+    }
+    htmlHeadCache.set(absPath, { mtimeMs, parsed });
+  }
+  return parsed;
 }
 
 function stripNumericPrefix(name: string): string {
@@ -199,7 +217,6 @@ export function normalizeBriefSourceDirs(vaultPath: string, rawDirs: string[]): 
   } catch {
     return [];
   }
-  const vaultPrefix = realVault.endsWith(path.sep) ? realVault : `${realVault}${path.sep}`;
   const seen = new Set<string>();
   const out: string[] = [];
 
@@ -212,7 +229,7 @@ export function normalizeBriefSourceDirs(vaultPath: string, rawDirs: string[]): 
       const stat = fs.statSync(candidate);
       if (!stat.isDirectory()) continue;
       const realDir = fs.realpathSync(candidate);
-      if (realDir !== realVault && !realDir.startsWith(vaultPrefix)) continue;
+      if (realDir !== realVault && !isPathInside(realVault, realDir)) continue;
       const rel = toPosixRel(path.relative(realVault, realDir));
       if (!rel) continue;
       const key = rel.toLowerCase();
@@ -242,7 +259,6 @@ export function discoverBriefDirSuggestions(
   } catch {
     return [];
   }
-  const vaultPrefix = realVault.endsWith(path.sep) ? realVault : `${realVault}${path.sep}`;
   const configuredSet = new Set(configuredDirs.map((d) => toPosixRel(d).toLowerCase()));
   const archiveRoots = new Set(
     containers
@@ -278,7 +294,7 @@ export function discoverBriefDirSuggestions(
       } catch {
         continue;
       }
-      if (!realNext.startsWith(vaultPrefix) || visitedReal.has(realNext)) continue;
+      if (!isPathInside(realVault, realNext) || visitedReal.has(realNext)) continue;
       visitedReal.add(realNext);
 
       const rel = toPosixRel(path.relative(realVault, realNext));
@@ -341,7 +357,6 @@ export function discoverDiskBriefs(params: {
   } catch {
     return [];
   }
-  const vaultPrefix = realVault.endsWith(path.sep) ? realVault : `${realVault}${path.sep}`;
 
   // Collect candidate HTML files from indexed vault docs AND configured brief dirs
   const candidates = new Map<string, { relPath: string; absPath: string; mtimeMs: number }>();
@@ -353,7 +368,7 @@ export function discoverDiskBriefs(params: {
     try {
       if (!fs.existsSync(abs)) continue;
       const realFile = fs.realpathSync(abs);
-      if (!realFile.startsWith(vaultPrefix)) continue;
+      if (!isPathInside(realVault, realFile)) continue;
       const stat = fs.statSync(realFile);
       if (!stat.isFile()) continue;
       candidates.set(rel.toLowerCase(), { relPath: rel, absPath: realFile, mtimeMs: stat.mtimeMs });
@@ -382,7 +397,7 @@ export function discoverDiskBriefs(params: {
         } else if (ent.isFile() && /\.html?$/i.test(ent.name)) {
           try {
             const realFile = fs.realpathSync(full);
-            if (!realFile.startsWith(vaultPrefix)) continue;
+            if (!isPathInside(realVault, realFile)) continue;
             const rel = toPosixRel(path.relative(realVault, realFile));
             const stat = fs.statSync(realFile);
             candidates.set(rel.toLowerCase(), { relPath: rel, absPath: realFile, mtimeMs: stat.mtimeMs });
@@ -399,7 +414,7 @@ export function discoverDiskBriefs(params: {
   for (const cand of candidates.values()) {
     const fileName = path.basename(cand.relPath);
     const stem = fileName.replace(/\.html?$/i, '');
-    const parsed = parseHtmlHeadFast(cand.absPath);
+    const parsed = parseHtmlHeadFast(cand.absPath, cand.mtimeMs);
 
     // 1. Strict exclusion: profile cards or non-brief explicit oneark:type
     const explicitMeta =
@@ -462,11 +477,10 @@ export function readDiskBriefHtml(vaultPath: string, relPath: string): string | 
   if (!vaultPath || !relPath) return null;
   try {
     const realVault = fs.realpathSync(vaultPath);
-    const vaultPrefix = realVault.endsWith(path.sep) ? realVault : `${realVault}${path.sep}`;
     const resolved = path.resolve(realVault, toPosixRel(relPath));
     if (!fs.existsSync(resolved)) return null;
     const realFile = fs.realpathSync(resolved);
-    if (!realFile.startsWith(vaultPrefix)) return null;
+    if (!isPathInside(realVault, realFile)) return null;
     return fs.readFileSync(realFile, 'utf-8');
   } catch {
     return null;

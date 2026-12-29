@@ -789,7 +789,7 @@ main.is-files-view {
 .files-prose-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: calc(var(--chrome-h, 108px) + 24px) 36px 48px;
+  padding: calc(var(--chrome-h, 108px) + 24px) clamp(20px, 3.2vw, 56px) 56px;
   transition: padding-top 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -798,8 +798,13 @@ main.is-files-view {
 }
 
 .files-prose-card {
-  max-width: 760px;
+  width: 100%;
+  max-width: clamp(820px, 88%, 1540px);
   margin: 0 auto;
+}
+
+.files-prose-card.wide {
+  max-width: clamp(980px, 96%, 1960px);
 }
 
 .files-doc-h1 {

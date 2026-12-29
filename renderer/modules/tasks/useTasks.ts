@@ -238,7 +238,64 @@ export function useTasks({
       return;
     }
     const restored = res.data;
-    await loadAll();
+    if (snapshot.value) {
+      const restoredSubIds = new Set((restored.subtasks ?? []).map((s) => s.subtaskId));
+      const nextDeleted = snapshot.value.deletedTodos.filter(
+        (item) => item.taskId !== restored.taskId && !restoredSubIds.has(item.taskId),
+      );
+      if (restored.parentId) {
+        const restoredSub = {
+          subtaskId: restored.taskId,
+          version: restored.version,
+          projectId: restored.projectId,
+          taskId: restored.parentId,
+          title: restored.title,
+          done: restored.done,
+          sortOrder: 0,
+          status: restored.status,
+          priority: restored.priority,
+          description: restored.description,
+          startDate: restored.startDate,
+          dueDate: restored.dueDate,
+          projectName: restored.projectName,
+          tags: restored.tags,
+          reminderAt: restored.reminderAt,
+          reminderNotifiedFor: restored.reminderNotifiedFor,
+          completedAt: restored.completedAt,
+          cancelledAt: restored.cancelledAt,
+          deletedAt: '',
+          createdAt: restored.createdAt,
+          updatedAt: restored.updatedAt,
+        };
+        snapshot.value = {
+          ...snapshot.value,
+          deletedTodos: nextDeleted,
+          todos: snapshot.value.todos.map((parent) => {
+            if (parent.taskId !== restored.parentId) return parent;
+            const subs = parent.subtasks ?? [];
+            const exists = subs.some((s) => s.subtaskId === restored.taskId);
+            const maxSort = subs.reduce((acc, s) => Math.max(acc, s.sortOrder), 0);
+            return {
+              ...parent,
+              subtasks: exists
+                ? subs.map((s) => (s.subtaskId === restored.taskId ? { ...restoredSub, sortOrder: s.sortOrder } : s))
+                : [...subs, { ...restoredSub, sortOrder: maxSort + 10 }],
+            };
+          }),
+        };
+      } else {
+        const exists = snapshot.value.todos.some((item) => item.taskId === restored.taskId);
+        snapshot.value = {
+          ...snapshot.value,
+          deletedTodos: nextDeleted,
+          todos: exists
+            ? snapshot.value.todos.map((item) => (item.taskId === restored.taskId ? restored : item))
+            : [restored, ...snapshot.value.todos],
+        };
+      }
+    } else {
+      await loadAll();
+    }
     selectedTaskId.value = restored.taskId;
     showNotice(tr('todos.restoredNotice', { title: restored.title }));
   }
@@ -309,8 +366,23 @@ export function useTasks({
       showNotice(result.errorMsg || 'Failed to create parent task', { tone: 'error' });
       return;
     }
-    selectedTaskId.value = result.data.parent.taskId;
-    await loadAll();
+    const { parent, removedTaskId } = result.data;
+    if (snapshot.value) {
+      const filtered = snapshot.value.todos
+        .filter((item) => item.taskId !== removedTaskId && item.taskId !== parent.taskId)
+        .map((item) =>
+          (item.subtasks ?? []).some((s) => s.subtaskId === removedTaskId)
+            ? { ...item, subtasks: (item.subtasks ?? []).filter((s) => s.subtaskId !== removedTaskId) }
+            : item,
+        );
+      snapshot.value = {
+        ...snapshot.value,
+        todos: [parent, ...filtered],
+      };
+    } else {
+      await loadAll();
+    }
+    selectedTaskId.value = parent.taskId;
   }
 
   async function handlePromoteSubtask(subtaskId: string): Promise<void> {
@@ -362,7 +434,27 @@ export function useTasks({
       showNotice(res.errorMsg || 'Failed to delete subtask', { tone: 'error' });
       return;
     }
-    await loadAll();
+    if (snapshot.value) {
+      replaceTodoInSnapshot(res.data);
+      if (sub) {
+        const deletedChild: WorkbenchTodo = {
+          ...sub,
+          parentId: res.data.taskId,
+          parentTitle: res.data.title,
+          deletedAt: new Date().toISOString(),
+          subtasks: [],
+        };
+        snapshot.value = {
+          ...snapshot.value,
+          deletedTodos: [
+            deletedChild,
+            ...snapshot.value.deletedTodos.filter((item) => item.taskId !== subtaskId),
+          ],
+        };
+      }
+    } else {
+      await loadAll();
+    }
     if (selectedTaskId.value === subtaskId) {
       selectedTaskId.value = res.data.taskId;
     }

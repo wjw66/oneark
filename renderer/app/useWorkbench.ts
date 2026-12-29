@@ -162,10 +162,9 @@ export function useWorkbench() {
       loading.value = false;
       return;
     }
-    const [stateRes, snapRes, listSnapsRes, notifRes] = await Promise.all([
+    const [stateRes, snapRes, notifRes] = await Promise.all([
       window.oneark.app.getState(),
       window.oneark.workbench.getSnapshot(),
-      window.oneark.ui.listSnapshots(),
       window.oneark.app.getNotificationStatus(),
     ]);
     if (epoch !== loadEpoch) return;
@@ -185,11 +184,11 @@ export function useWorkbench() {
         fileFilters.activeContainerCode.value = '';
       }
     }
-    if (listSnapsRes.isSuccess && listSnapsRes.data) {
-      snapshots.value = listSnapsRes.data;
-    }
     if (notifRes.isSuccess && notifRes.data) {
       notificationStatus.value = notifRes.data;
+    }
+    if (currentPage.value?.kind === 'settings' && settingsTab.value === 'data') {
+      void refreshUiSnapshots();
     }
     if (activePrimaryView.value === 'memory') {
       void loadPersonalMemory();
@@ -205,6 +204,30 @@ export function useWorkbench() {
     if (expectedId !== workspace.value?.workspaceId) return;
     if (res.isSuccess && res.data) {
       snapshot.value = res.data;
+    }
+  }
+
+  function applyQuickCaptureDocs(createdDocs: WorkbenchDoc[]): void {
+    if (!createdDocs.length) return;
+    if (!snapshot.value) {
+      void refreshSnapshotLight();
+      return;
+    }
+    const normalized = createdDocs.map((d) => ({
+      ...d,
+      isInbox: true,
+      capturePreview: d.capturePreview || (d.body ? d.body.slice(0, 4096) : undefined),
+    }));
+    const incomingIds = new Set(normalized.map((d) => d.assetId));
+    const kept = snapshot.value.docs.filter((d) => !incomingIds.has(d.assetId));
+    snapshot.value = {
+      ...snapshot.value,
+      docs: [...normalized, ...kept],
+    };
+    if (searchOpen.value && searchQuery.value.trim()) {
+      setTimeout(() => {
+        void runSearch();
+      }, 25);
     }
   }
 
@@ -447,10 +470,11 @@ export function useWorkbench() {
 
   const capture = useCapture({
     locale,
+    modalKind,
     tr,
     showNotice,
     closeModal,
-    loadAll,
+    applyQuickCaptureDocs,
     openDocById,
     switchPrimaryView,
   });
@@ -498,6 +522,7 @@ export function useWorkbench() {
     closeModal,
     switchPrimaryView,
     loadAll,
+    applyQuickCaptureDocs,
     showNotice,
     tr,
   });
@@ -707,6 +732,8 @@ export function useWorkbench() {
   }
 
   const {
+    settingsAction,
+    refreshUiSnapshots,
     handleResetDemo,
     handleBackupData,
     handleRebuildIndex,
@@ -720,7 +747,7 @@ export function useWorkbench() {
     showNotice,
     tr,
     loadAll,
-    busy,
+    snapshots,
     snapshot,
     appState,
     displayNameDraft,
@@ -728,6 +755,15 @@ export function useWorkbench() {
     resetTransientWorkspaceUiState,
     formatBytes,
   });
+
+  watch(
+    () => (currentPage.value?.kind === 'settings' ? settingsTab.value : null),
+    (tab) => {
+      if (tab === 'data') {
+        void refreshUiSnapshots();
+      }
+    },
+  );
 
   shell.bindShellHooks({
     closeSearch,
@@ -892,6 +928,7 @@ export function useWorkbench() {
     docToneClass,
     docMeta,
     loadAll,
+    applyQuickCaptureDocs,
     openDoc,
     openDocById,
     openDocExternally,
@@ -1058,6 +1095,7 @@ export function useWorkbench() {
       appState,
       snapshots,
       busy,
+      settingsAction,
       rescanning,
       notificationStatus,
       settingsTab,

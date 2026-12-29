@@ -13,7 +13,7 @@ const emit = defineEmits<{
   'queue-capture': [item: Favorite, purpose: string];
   'queue-reading': [item: Favorite];
 }>();
-const { state, canWrite, error, refresh, save, saving, checkLink } = props.model;
+const { state, canWrite, error, refresh, save, saving, isCheckingLink, checkLink } = props.model;
 const label = (zh: string, english: string) => props.locale === 'en-US' ? english : zh;
 const scope = ref('all');
 const query = ref('');
@@ -453,8 +453,8 @@ async function removeItem(id: string): Promise<void> {
               </label>
               <div class="flex">
                 <button v-if="item.kind === 'url' && editingItem.kind === 'url'" type="button" class="btn"
-                  :disabled="!canWrite || item.url !== editingItem.url" @click="checkLink(item.id).then(ok => { if (ok) editingItem = null })">
-                  {{ label('检查网址', 'Check link') }}
+                  :disabled="!canWrite || isCheckingLink(item.id) || item.url !== editingItem.url" @click="checkLink(item.id).then(ok => { if (ok) editingItem = null })">
+                  {{ isCheckingLink(item.id) ? label('检查中…', 'Checking…') : label('检查网址', 'Check link') }}
                 </button>
                 <button v-else-if="documentSource(item)" type="button" class="btn" :disabled="!canWrite"
                   @click="acknowledgeSource(item).then(ok => { if (ok) editingItem = null })">
@@ -466,7 +466,7 @@ async function removeItem(id: string): Promise<void> {
                 </button>
                 <button type="button" class="btn" :disabled="!canWrite" @click="removeItem(item.id)">{{ label('移除收藏', 'Remove') }}</button>
                 <button type="button" class="btn" @click="editingItem = null">{{ label('取消', 'Cancel') }}</button>
-                <button type="submit" class="btn primary" :disabled="!canWrite">{{ label('保存', 'Save') }}</button>
+                <button type="submit" class="btn primary" :disabled="!canWrite || saving">{{ label('保存', 'Save') }}</button>
               </div>
             </form>
           </li>

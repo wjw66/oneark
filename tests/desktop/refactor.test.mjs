@@ -399,3 +399,81 @@ test('R2/R7: openInBackground returns typed path errors and resetDemoData refres
   const briefHtml = store.getBriefHtmlPreview(resetSnap.briefs[0].briefId);
   assert.ok(briefHtml && briefHtml.includes('<html'), 'briefCache should serve fresh demo brief immediately after reset');
 });
+
+test('Audit P1/P2: warm openInBackground skips unchanged disk writes, rescanInBackground serializes watcher sync without STALE_SCAN, and ino=0 never causes false rename pairing', async (t) => {
+  const { store, vault, file } = fixture(t);
+  for (let i = 0; i < 25; i++) {
+    file(`notes/doc-${i}.md`, `# Document ${i}\n\nWarm cache verification payload ${i}.`);
+  }
+  await store.openInBackground(vault);
+  store.close();
+
+  // Warm reopen via openInBackground should reuse readPriorDiskScanSeed and perform 0 asset row rewrites
+  const store2 = new WorkspaceStore();
+  t.after(() => store2.close());
+  await store2.openInBackground(vault);
+  const db2 = store2.getDataDb();
+  let syncBatchCalls = 0;
+  const origApply = db2.applyDiskSyncBatch.bind(db2);
+  db2.applyDiskSyncBatch = (batch) => {
+    syncBatchCalls++;
+    return origApply(batch);
+  };
+
+  // Concurrent manual rescanInBackground + watcher syncInBackground must NOT abort rescan with STALE_SCAN
+  const rescanPromise = store2.rescanInBackground();
+  const watcherPromise = store2.syncInBackground(['notes/doc-0.md']);
+  const [rescanRes, watcherRes] = await Promise.all([rescanPromise, watcherPromise]);
+  assert.equal(rescanRes.summary.totalSupported, 25);
+  assert.equal(syncBatchCalls, 0, 'Unchanged vault rescan must write 0 asset batches to data.db');
+  assert.equal(watcherRes.changed, false);
+
+  // Verify planDiskChanges does not pair unrelated files when fsIno is empty (normalized from stat.ino === 0 on exFAT/SMB)
+  const { planDiskChanges } = await import('../../dist/core/vault/sync.js');
+  const existingZeroIno = [
+    {
+      assetId: 'ast_zero_old',
+      relPath: 'old-exfat.md',
+      title: 'old-exfat',
+      containerCode: 'root',
+      containerLabel: '',
+      semanticRole: 'root',
+      fileTypeCode: 'md',
+      sizeBytes: 12,
+      mtimeMs: 1700000000000,
+      fsIno: '',
+      fingerprint: 'fp_completely_different_old',
+      body: '',
+      hasBody: true,
+      isInbox: false,
+      isMissing: false,
+      firstSeenAt: '2026-01-01T00:00:00.000Z',
+      lastSeenAt: '2026-01-01T00:00:00.000Z',
+    },
+  ];
+  const scannedZeroIno = [
+    {
+      relPath: 'new-exfat.md',
+      topDir: '',
+      title: 'new-exfat',
+      fileTypeCode: 'md',
+      sizeBytes: 40,
+      mtimeMs: 1700000099000,
+      createdAtMs: 1700000099000,
+      fsIno: '',
+      fingerprint: 'fp_brand_new_unrelated',
+      body: '# Brand New Unrelated File',
+    },
+  ];
+  const planned = planDiskChanges(
+    existingZeroIno,
+    scannedZeroIno,
+    new Map([['root', 'root']]),
+    '2026-02-01T00:00:00.000Z',
+    false,
+    false,
+  );
+  assert.equal(planned.renamedCount, 0, 'ino=0 files with distinct fingerprints must never falsely pair as rename');
+  assert.equal(planned.newlyDiscovered, 1);
+  assert.deepEqual(planned.toMarkMissing, ['ast_zero_old']);
+});

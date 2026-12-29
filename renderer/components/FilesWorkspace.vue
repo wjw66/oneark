@@ -43,6 +43,7 @@ type SortMode = 'mtime' | 'added' | 'name' | 'unread';
 const props = defineProps<{
   favorites?: ReturnType<typeof useFavorites>;
   readerTabs?: ReturnType<typeof useReaderTabs>;
+  suspendWebviews?: boolean;
   briefs?: WorkbenchBrief[];
   vaultPath?: string;
   docs: WorkbenchDoc[];
@@ -285,7 +286,9 @@ const pendingFragment = ref<string>();
 const pendingScrollTop = ref<number>();
 
 const inlineTabs = computed(() => props.readerTabs?.tabs.value ?? []);
-const inlineWebTabs = computed(() => props.readerTabs?.webTabs.value ?? []);
+const inlineWebTabs = computed(() =>
+  props.suspendWebviews ? [] : (props.readerTabs?.webTabs.value ?? []),
+);
 const inlineActiveTab = computed(() => props.readerTabs?.activeTab.value ?? null);
 const inlineActiveTabId = computed(() => props.readerTabs?.activeTabId.value ?? null);
 const inlineCanBack = computed(() => props.readerTabs?.canStepBack.value ?? false);
@@ -1372,7 +1375,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
         </div>
 
         <div v-else-if="activeDoc && !isInlineWebActive" ref="inlineReaderBodyRef" class="files-prose-scroll" @scroll.passive="onReaderScroll">
-          <article class="files-prose-card" :class="{ wide: isMarkdownDoc && layout.wide }"
+          <article class="files-prose-card" :class="{ wide: layout.wide }"
             :style="isMarkdownDoc ? readingStyle : undefined">
             <MarkdownHeader v-if="isMarkdownDoc" :doc="activeDoc" :parsed="parsedMarkdown" :locale="locale" />
             <template v-else>

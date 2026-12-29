@@ -115,6 +115,26 @@ export function readFavorites(vault: string): FavoriteSnapshot {
   return { ...validate(parsed), revision: createHash('sha256').update(raw).digest('hex') };
 }
 
+function renameWithRetrySync(src: string, dest: string): void {
+  const retryCodes = new Set(['EPERM', 'EACCES', 'EBUSY']);
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      fs.renameSync(src, dest);
+      return;
+    } catch (err) {
+      lastErr = err;
+      const code = (err as NodeJS.ErrnoException)?.code ?? '';
+      if (!retryCodes.has(code) || attempt === 4) throw err;
+      const waitUntil = Date.now() + 25 * (attempt + 1);
+      while (Date.now() < waitUntil) {
+        // brief synchronous backoff for Windows file indexers / AV scanners
+      }
+    }
+  }
+  throw lastErr;
+}
+
 export function writeFavorites(vault: string, input: FavoriteSnapshot, db?: DataDb): FavoriteSnapshot {
   const { folders, items } = validate(input);
   if (db) {
@@ -134,7 +154,7 @@ export function writeFavorites(vault: string, input: FavoriteSnapshot, db?: Data
     if (readFavorites(vault).revision !== input.revision) {
       throw new FavoriteStoreError('FAVORITES_CHANGED', '收藏已被修改，请刷新后重试');
     }
-    fs.renameSync(temp, path.join(vault, name));
+    renameWithRetrySync(temp, path.join(vault, name));
   } finally {
     fs.rmSync(temp, { force: true });
   }

@@ -175,20 +175,23 @@ fs.writeFileSync(
 );
 
 // 3. 02-建库与协作Skills
-const portableWinCli = `@echo off
-setlocal
-set "APP_EXE=%LOCALAPPDATA%\\Programs\\OneArk\\OneArk.exe"
-set "CLI_JS=%LOCALAPPDATA%\\Programs\\OneArk\\resources\\app\\dist\\cli\\index.js"
-if defined ONEARK_EXE_PATH (
-  set "APP_EXE=%ONEARK_EXE_PATH%"
-)
-if not exist "%APP_EXE%" (
-  echo 错误：未找到 "%APP_EXE%"，请先运行 01-Windows安装包-${arch}\\一键安装到本机.cmd 1>&2
-  exit /b 1
-)
-set ELECTRON_RUN_AS_NODE=1
-"%APP_EXE%" "%CLI_JS%" %*
-`;
+const portableWinCli = [
+  '@echo off',
+  'setlocal',
+  'chcp 65001 >nul',
+  'set "APP_EXE=%LOCALAPPDATA%\\Programs\\OneArk\\OneArk.exe"',
+  'set "CLI_JS=%LOCALAPPDATA%\\Programs\\OneArk\\resources\\app\\dist\\cli\\index.js"',
+  'if defined ONEARK_EXE_PATH (',
+  '  set "APP_EXE=%ONEARK_EXE_PATH%"',
+  ')',
+  'if not exist "%APP_EXE%" (',
+  `  echo 错误：未找到 "%APP_EXE%"，请先运行 01-Windows安装包-${arch}\\一键安装到本机.cmd 1>&2`,
+  '  exit /b 1',
+  ')',
+  'set ELECTRON_RUN_AS_NODE=1',
+  '"%APP_EXE%" "%CLI_JS%" %*',
+  '',
+].join('\r\n');
 fs.writeFileSync(path.join(dirSkills, 'oneark-cli.cmd'), portableWinCli, 'utf8');
 
 const installSkillsPs1 = `$ErrorActionPreference = 'Stop'
