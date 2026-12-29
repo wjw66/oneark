@@ -2,9 +2,9 @@ import {
   Menu,
   Tray,
   app,
-  nativeImage,
   type MenuItemConstructorOptions,
 } from 'electron';
+import { createTrayNativeIcon } from './app-icon';
 
 export interface ShellMenuCallbacks {
   getHotkeyLabel: () => string;
@@ -91,7 +91,7 @@ export function buildApplicationMenu(cb: ShellMenuCallbacks): void {
         },
         { type: 'separator' },
         {
-          label: '在访达中打开活动 UI 目录',
+          label: process.platform === 'darwin' ? '在访达中打开活动 UI 目录' : '在资源管理器中打开活动 UI 目录',
           click: () => cb.onOpenUiDir(),
         },
         {
@@ -104,8 +104,18 @@ export function buildApplicationMenu(cb: ShellMenuCallbacks): void {
       label: '窗口',
       submenu: [
         { role: 'minimize', label: '最小化' },
-        { role: 'zoom', label: '缩放' },
-        { role: 'close', label: '隐藏到系统托盘' },
+        ...(process.platform === 'darwin' ? [{ role: 'zoom' as const, label: '缩放' }] : []),
+        { role: 'close', label: '关闭窗口' },
+        ...(process.platform !== 'darwin'
+          ? [
+              { type: 'separator' as const },
+              {
+                label: '彻底退出 OneArk',
+                accelerator: 'CommandOrControl+Q',
+                click: () => cb.onQuit(),
+              },
+            ]
+          : []),
       ],
     },
   ];
@@ -114,28 +124,22 @@ export function buildApplicationMenu(cb: ShellMenuCallbacks): void {
 }
 
 export function createTrayIcon(): Electron.NativeImage {
-  const svg = [
-    '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">',
-    '<path fill="none" stroke="#000000" stroke-width="1.6" stroke-linejoin="round" d="M9 2.2L15.2 9 9 15.8 2.8 9z"/>',
-    '<circle cx="9" cy="9" r="2.1" fill="#000000"/>',
-    '</svg>',
-  ].join('');
-  const dataUrl = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
-  const img = nativeImage.createFromDataURL(dataUrl);
-  if (process.platform === 'darwin') {
-    img.setTemplateImage(true);
-  }
-  return img;
+  return createTrayNativeIcon();
 }
 
 export function buildTrayMenu(tray: Tray, cb: ShellMenuCallbacks): void {
+  const reloadAccel = process.platform === 'darwin' ? '⌘R' : 'Ctrl+R';
   const menu = Menu.buildFromTemplate([
     {
       label: `打开 OneArk（${cb.getHotkeyLabel()}）`,
       click: () => cb.onShowWindow(),
     },
     {
-      label: '重新加载工作台界面（⌘R）',
+      label: '切换知识库目录…',
+      click: () => cb.onChooseVault(),
+    },
+    {
+      label: `重新加载工作台界面（${reloadAccel}）`,
       click: () => cb.onReloadUi(),
     },
     { type: 'separator' },

@@ -1,10 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { build as viteBuild } from 'vite';
+
+const require = createRequire(import.meta.url);
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dist = path.join(root, 'dist');
@@ -263,6 +267,49 @@ buildIcnsFile(path.join(resourcesDir, 'oneark.icns'));
 const appPayloadDir = path.join(resourcesDir, 'app');
 fs.mkdirSync(path.join(appPayloadDir, 'dist'), { recursive: true });
 const pkgMeta = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+for (const folder of ['desktop', 'core', 'contracts', 'cli']) {
+  fs.cpSync(path.join(dist, folder), path.join(appPayloadDir, 'dist', folder), { recursive: true });
+}
+
+await viteBuild({
+  configFile: false,
+  logLevel: 'silent',
+  build: {
+    ssr: path.join(root, 'desktop', 'main.ts'),
+    outDir: path.join(appPayloadDir, 'dist', 'desktop'),
+    emptyOutDir: false,
+    sourcemap: false,
+    minify: false,
+    rolldownOptions: {
+      external: ['electron', /^node:/],
+      output: {
+        format: 'cjs',
+        entryFileNames: 'main.bundle.cjs',
+        codeSplitting: false,
+      },
+    },
+  },
+});
+await viteBuild({
+  configFile: false,
+  logLevel: 'silent',
+  build: {
+    ssr: path.join(root, 'core', 'vault', 'scan-worker.ts'),
+    outDir: path.join(appPayloadDir, 'dist', 'core', 'vault'),
+    emptyOutDir: false,
+    sourcemap: false,
+    minify: false,
+    rolldownOptions: {
+      external: ['electron', /^node:/],
+      output: {
+        format: 'cjs',
+        entryFileNames: 'scan-worker.js',
+        codeSplitting: false,
+      },
+    },
+  },
+});
+
 fs.writeFileSync(
   path.join(appPayloadDir, 'package.json'),
   JSON.stringify(
@@ -270,7 +317,7 @@ fs.writeFileSync(
       name: pkgMeta.name,
       productName: 'OneArk',
       version: releaseVersion,
-      main: pkgMeta.main,
+      main: 'dist/desktop/main.bundle.cjs',
     },
     null,
     2,
@@ -278,10 +325,25 @@ fs.writeFileSync(
   'utf8',
 );
 
-for (const folder of ['desktop', 'core', 'contracts', 'cli']) {
-  fs.cpSync(path.join(dist, folder), path.join(appPayloadDir, 'dist', folder), { recursive: true });
-}
-fs.cpSync(path.join(dist, 'renderer'), path.join(resourcesDir, 'default-ui'), { recursive: true });
+const defaultUiDest = path.join(resourcesDir, 'default-ui');
+fs.cpSync(path.join(dist, 'renderer'), defaultUiDest, { recursive: true });
+const {
+  computeDirectoryFingerprint,
+  computeDirectoryStatKey,
+  FACTORY_STAMP_FILE,
+} = require(path.join(dist, 'desktop', 'ui-manager.js'));
+fs.writeFileSync(
+  path.join(defaultUiDest, FACTORY_STAMP_FILE),
+  JSON.stringify(
+    {
+      factoryBuildId: computeDirectoryFingerprint(defaultUiDest),
+      statKey: computeDirectoryStatKey(defaultUiDest),
+    },
+    null,
+    2,
+  ) + '\n',
+  'utf8',
+);
 fs.copyFileSync(path.join(root, 'LICENSE'), path.join(resourcesDir, 'OneArk-LICENSE.txt'));
 
 const binDir = path.join(resourcesDir, 'bin');

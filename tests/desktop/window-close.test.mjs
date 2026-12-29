@@ -119,3 +119,60 @@ test('non-fullscreen closeToTray hides immediately; quit or closeToTray=false al
   assert.equal(prevented2, false);
   assert.deepEqual(win2.calls, []);
 });
+
+test('Windows & macOS raster PNG icon buffers are non-empty valid RGBA PNGs and closeBehavior migrates/persists cleanly', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const {
+    generateOneArkColorPngBuffer,
+    generateOneArkTemplatePngBuffer,
+  } = await import('../../dist/desktop/app-icon.js');
+  const { loadConfig, updateConfig, getConfigFilePath } = await import('../../dist/desktop/config.js');
+
+  for (const [buf, expectedSize] of [
+    [generateOneArkColorPngBuffer(32), 32],
+    [generateOneArkColorPngBuffer(64), 64],
+    [generateOneArkTemplatePngBuffer(36), 36],
+  ]) {
+    assert.equal(buf[0], 0x89);
+    assert.equal(buf.subarray(1, 4).toString('ascii'), 'PNG');
+    // IHDR width & height at bytes 16..24
+    assert.equal(buf.readUInt32BE(16), expectedSize);
+    assert.equal(buf.readUInt32BE(20), expectedSize);
+    assert.ok(buf.length > 120, 'PNG buffer must carry compressed non-empty image data');
+  }
+
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'oneark-win-close-cfg-'));
+  try {
+    // 1. Fresh Windows config defaults to 'ask' while keeping closeToTray=true
+    const winFresh = loadConfig(tmpHome, 'win32');
+    assert.equal(winFresh.closeBehavior, 'ask');
+    assert.equal(winFresh.closeToTray, true);
+
+    // 2. Legacy v0.4.1/v0.4.2 config on Windows without closeBehavior field upgrades to 'ask'
+    fs.writeFileSync(
+      getConfigFilePath(tmpHome),
+      JSON.stringify({ closeToTray: true, locale: 'zh-CN' }, null, 2),
+      'utf-8',
+    );
+    const winMigrated = loadConfig(tmpHome, 'win32');
+    assert.equal(winMigrated.closeBehavior, 'ask');
+    assert.equal(winMigrated.closeToTray, true);
+
+    // 3. Explicit closeBehavior updates sync closeToTray bidirectionally
+    const setQuit = updateConfig({ closeBehavior: 'quit' }, tmpHome, 'win32');
+    assert.equal(setQuit.closeBehavior, 'quit');
+    assert.equal(setQuit.closeToTray, false);
+
+    const setTray = updateConfig({ closeBehavior: 'tray' }, tmpHome, 'win32');
+    assert.equal(setTray.closeBehavior, 'tray');
+    assert.equal(setTray.closeToTray, true);
+
+    const setAsk = updateConfig({ closeBehavior: 'ask' }, tmpHome, 'win32');
+    assert.equal(setAsk.closeBehavior, 'ask');
+    assert.equal(setAsk.closeToTray, true);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});

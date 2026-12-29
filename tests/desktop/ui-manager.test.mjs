@@ -234,3 +234,54 @@ test('Audit P2: ensureActiveUiBootstrapped ignores Windows metadata files, prese
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Windows startup fast-path: FACTORY_STAMP_FILE and slotStatKey skip asset readFileSync on warm boot while detecting live edits', (t) => {
+  const {
+    computeDirectoryFingerprint,
+    computeDirectoryStatKey,
+    FACTORY_STAMP_FILE,
+  } = require('../../dist/desktop/ui-manager.js');
+  const tmp = makeTempDir('oneark-ui-fastboot-');
+  const factoryDir = path.join(tmp, 'factory');
+  const uiDir = path.join(tmp, 'ui');
+
+  fs.mkdirSync(path.join(factoryDir, 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(factoryDir, 'index.html'), '<!doctype html><script src="./assets/app.js"></script>', 'utf-8');
+  fs.writeFileSync(path.join(factoryDir, 'assets', 'app.js'), 'console.log("oneark");', 'utf-8');
+  fs.writeFileSync(
+    path.join(factoryDir, FACTORY_STAMP_FILE),
+    JSON.stringify({
+      factoryBuildId: computeDirectoryFingerprint(factoryDir),
+      statKey: computeDirectoryStatKey(factoryDir),
+    }),
+    'utf-8',
+  );
+
+  try {
+    const first = ensureActiveUiBootstrapped(factoryDir, uiDir, { appVersion: '0.4.3' });
+    assert.equal(first.bootstrapped, true);
+
+    // Spy on fs.readFileSync during warm boot: only tiny .json stamps should be read, ZERO HTML/JS asset reads!
+    const origRead = fs.readFileSync;
+    const assetReads = [];
+    const spy = t.mock.method(fs, 'readFileSync', (targetPath, ...rest) => {
+      const p = String(targetPath);
+      if (p.endsWith('.html') || p.endsWith('.js') || p.endsWith('.css')) {
+        assetReads.push(p);
+      }
+      return origRead.call(fs, targetPath, ...rest);
+    });
+    try {
+      const warm = ensureActiveUiBootstrapped(factoryDir, uiDir, { appVersion: '0.4.3' });
+      const entry = resolveActiveUiEntry(uiDir);
+      assert.equal(warm.bootstrapped, false);
+      assert.equal(warm.synced, false);
+      assert.equal(entry.buildId, first.buildId);
+      assert.deepEqual(assetReads, [], 'Warm UI bootstrap & entry resolution must read 0 HTML/JS/CSS asset bodies');
+    } finally {
+      spy.mock.restore();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

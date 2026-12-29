@@ -78,6 +78,11 @@ const onearkBridge = {
     getState: (): Promise<ApiResponse<AppStatePayload>> => ipcRenderer.invoke('app:get-state'),
     updatePreferences: (patch: PreferencesPatch): Promise<ApiResponse<AppConfig>> =>
       ipcRenderer.invoke('app:update-preferences', patch),
+    resolveClose: (
+      action: 'tray' | 'quit' | 'cancel',
+      remember?: boolean,
+    ): Promise<ApiResponse<AppConfig>> =>
+      ipcRenderer.invoke('app:resolve-close', { action, remember: Boolean(remember) }),
     openUiDir: (): Promise<ApiResponse<{ opened: boolean; uiDir: string }>> =>
       ipcRenderer.invoke('app:open-ui-dir'),
     getNotificationStatus: (): Promise<ApiResponse<NotificationStatusPayload>> =>
@@ -326,6 +331,11 @@ const onearkBridge = {
         handler(payload);
       ipcRenderer.on('webview:open-url-in-tab', listener);
       return () => ipcRenderer.removeListener('webview:open-url-in-tab', listener);
+    },
+    onCloseRequested: (handler: () => void): (() => void) => {
+      const listener = () => handler();
+      ipcRenderer.on('ui:request-close-choice', listener);
+      return () => ipcRenderer.removeListener('ui:request-close-choice', listener);
     },
   },
 };

@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import type { ExternalEditor, LocaleCode, SemanticRoleCode } from '../../../contracts';
+import type { CloseBehavior, ExternalEditor, LocaleCode, SemanticRoleCode } from '../../../contracts';
 import { labelContainer, labelSemanticRole, labelSkipReason } from '../../i18n';
 
 import type { useWorkbench } from '../../app/useWorkbench';
 const props = defineProps<{model:ReturnType<typeof useWorkbench>['focusView']}>();
-const {SKIP_REASON_CODES, ROLE_OPTIONS, appState, snapshots, busy, settingsAction, rescanning, notificationStatus, settingsTab, showAllBriefRecs, locale, workspace, isDemo, displayNameDraft, containers, briefs, scanSummary, tr, briefSourceDirs, recommendedBriefDirs, todayBriefs, formatBytes, handleRescan, handleSetContainerRole, handleTestNotification, handleOpenNotificationSettings, handleChooseRealVault, handleSwitchToDemo, handleChooseBriefDir, handleAddBriefDir, handleRemoveBriefDir, handleCopyBriefAgentGuide, handleResetDemo, handleBackupData, handleRebuildIndex, handleCreateUiSnapshot, handleRollbackSnapshot, handleResetFactory, handleUpdatePref, handleSaveDisplayName} = props.model;
+const {SKIP_REASON_CODES, ROLE_OPTIONS, appState, snapshots, busy, settingsAction, rescanning, notificationStatus, settingsTab, showAllBriefRecs, locale, isMac, workspace, isDemo, displayNameDraft, containers, briefs, scanSummary, tr, briefSourceDirs, recommendedBriefDirs, todayBriefs, formatBytes, handleRescan, handleSetContainerRole, handleTestNotification, handleOpenNotificationSettings, handleChooseRealVault, handleSwitchToDemo, handleChooseBriefDir, handleAddBriefDir, handleRemoveBriefDir, handleCopyBriefAgentGuide, handleResetDemo, handleBackupData, handleRebuildIndex, handleCreateUiSnapshot, handleRollbackSnapshot, handleResetFactory, handleUpdatePref, handleSaveDisplayName} = props.model;
+
+function formatHotkeyLabel(raw: string, mac: boolean): string {
+  return (raw || 'CommandOrControl+Shift+K')
+    .replace('CommandOrControl', mac ? '⌘' : 'Ctrl')
+    .replace('Shift', mac ? '⇧' : 'Shift');
+}
 </script>
 
 <template>
@@ -128,14 +134,23 @@ const {SKIP_REASON_CODES, ROLE_OPTIONS, appState, snapshots, busy, settingsActio
             <label class="sys-row">
               <span>
                 <b>{{ tr('settings.tray') }}</b>
-                <small>{{ tr('settings.trayDesc') }}</small>
+                <small>
+                  {{
+                    isMac
+                      ? tr('settings.trayDesc')
+                      : tr('settings.trayDescWin', { hotkey: formatHotkeyLabel(appState.config.globalHotkey, false) })
+                  }}
+                </small>
               </span>
-              <input
-                type="checkbox"
-                style="width: auto; margin: 0"
-                :checked="appState.config.closeToTray"
-                @change="handleUpdatePref({ closeToTray: ($event.target as HTMLInputElement).checked })"
-              />
+              <select
+                id="closeBehaviorSelect"
+                :value="appState.config.closeBehavior ?? (appState.config.closeToTray ? 'tray' : 'quit')"
+                @change="handleUpdatePref({ closeBehavior: ($event.target as HTMLSelectElement).value as CloseBehavior })"
+              >
+                <option value="ask">{{ tr('settings.closeOptAsk') }}</option>
+                <option value="tray">{{ tr('settings.closeOptTray') }}</option>
+                <option value="quit">{{ tr('settings.closeOptQuit') }}</option>
+              </select>
             </label>
 
             <div class="sys-row">

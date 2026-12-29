@@ -25,6 +25,7 @@ export interface ApiResponse<T> {
 }
 
 export type ExternalEditor = 'typora' | 'obsidian' | 'default';
+export type CloseBehavior = 'ask' | 'tray' | 'quit';
 export type WorkspaceMode = 'demo' | 'real';
 
 export interface AppConfig {
@@ -34,6 +35,7 @@ export interface AppConfig {
   externalEditor: ExternalEditor;
   globalHotkey: string;
   closeToTray: boolean;
+  closeBehavior: CloseBehavior;
   locale: LocaleCode;
   displayName: string;
 }
@@ -42,6 +44,7 @@ export interface PreferencesPatch {
   externalEditor?: ExternalEditor;
   globalHotkey?: string;
   closeToTray?: boolean;
+  closeBehavior?: CloseBehavior;
   locale?: LocaleCode;
   displayName?: string;
 }

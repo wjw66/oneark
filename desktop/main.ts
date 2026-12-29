@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserWindow, Tray, app, dialog, globalShortcut, shell } from 'electron';
 import { isPathInside } from '../core/vault/path';
+import { createAppWindowIcon } from './app-icon';
 import { getDemoVaultDir, getOneArkHomeDir, loadConfig, parseVaultArg, updateConfig } from './config';
 import { UiEscapeHatch } from './escape-hatch';
 import { registerIpcHandlers } from './ipc';
@@ -33,6 +34,10 @@ import {
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
+let uiIsReady = false;
+let closeDialogPending = false;
+let trayBalloonShown = false;
+let initialVaultBootPromise: Promise<void> | null = null;
 const closeToTrayController = createCloseToTrayController(() => isQuitting);
 let escapeHatch: UiEscapeHatch | null = null;
 let config: AppConfig = loadConfig();
@@ -220,9 +225,10 @@ function refreshShellMenus(): void {
   }
 }
 
-function loadActiveUiIntoWindow(): void {
+function loadActiveUiIntoWindow(skipBootstrap = false): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
 
+  uiIsReady = false;
   const devUrl = process.env.ONEARK_DEV_SERVER_URL?.trim();
   if (devUrl && !app.isPackaged) {
     activeBuildId = 'vite-dev';
@@ -232,10 +238,12 @@ function loadActiveUiIntoWindow(): void {
   }
 
   try {
-    ensureActiveUiBootstrapped(getFactoryUiDir(), config.uiDir, {
-      appVersion: app.getVersion(),
-      snapshotsDir: config.uiSnapshotsDir,
-    });
+    if (!skipBootstrap) {
+      ensureActiveUiBootstrapped(getFactoryUiDir(), config.uiDir, {
+        appVersion: app.getVersion(),
+        snapshotsDir: config.uiSnapshotsDir,
+      });
+    }
     const resolved = resolveActiveUiEntry(config.uiDir);
     activeBuildId = resolved.buildId;
     escapeHatch?.armProbe();
@@ -305,13 +313,83 @@ function registerGlobalHotkey(): void {
   }
 }
 
-function createMainWindow(): void {
+function hideMainWindowToTray(evt?: { preventDefault(): void }): void {
+  closeToTrayController.handleClose(evt ?? { preventDefault() {} }, mainWindow, {
+    isQuitting,
+    closeToTray: true,
+  });
+  if (process.platform === 'win32' && !trayBalloonShown && tray && !tray.isDestroyed()) {
+    trayBalloonShown = true;
+    try {
+      const hotkeyLabel = getHotkeyDisplay(config.globalHotkey);
+      tray.displayBalloon({
+        iconType: 'info',
+        title: config.locale === 'en-US' ? 'OneArk minimized to system tray' : 'OneArk 已最小化到系统托盘',
+        content:
+          config.locale === 'en-US'
+            ? `Click the tray icon or press ${hotkeyLabel} to reopen anytime.`
+            : `点击右下角托盘图标或按 ${hotkeyLabel} 可随时重新打开窗口。`,
+      });
+    } catch {
+      // Ignore balloon errors on restricted shells.
+    }
+  }
+}
+
+function resolveWindowClose(action: 'tray' | 'quit' | 'cancel', remember: boolean): AppConfig {
+  closeDialogPending = false;
+  if (action === 'cancel') return config;
+  if (remember && (action === 'tray' || action === 'quit')) {
+    config = updateConfig({
+      closeBehavior: action,
+      closeToTray: action === 'tray',
+    });
+    refreshShellMenus();
+  }
+  if (action === 'tray') {
+    hideMainWindowToTray();
+  } else if (action === 'quit') {
+    isQuitting = true;
+    app.quit();
+  }
+  return config;
+}
+
+async function promptNativeCloseFallback(): Promise<void> {
+  if (!mainWindow || mainWindow.isDestroyed() || closeDialogPending) return;
+  closeDialogPending = true;
+  try {
+    const en = config.locale === 'en-US';
+    const res = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      buttons: en
+        ? ['Minimize to Tray', 'Quit OneArk', 'Cancel']
+        : ['最小化到系统托盘', '直接退出 OneArk', '取消'],
+      defaultId: 0,
+      cancelId: 2,
+      title: en ? 'Close OneArk' : '关闭窗口',
+      message: en ? 'What would you like to do when closing the window?' : '关闭主窗口时，您希望执行哪项操作？',
+      checkboxLabel: en
+        ? 'Remember my choice (changeable in Settings → General)'
+        : '记住我的选择（后续可在「设置 → 通用」中修改）',
+      checkboxChecked: false,
+    });
+    const action = res.response === 0 ? 'tray' : res.response === 1 ? 'quit' : 'cancel';
+    resolveWindowClose(action, res.checkboxChecked);
+  } finally {
+    closeDialogPending = false;
+  }
+}
+
+function createMainWindow(skipInitialBootstrap = false): void {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 390,
     minHeight: 600,
     title: 'OneArk',
+    icon: process.platform === 'darwin' ? undefined : createAppWindowIcon(),
+    autoHideMenuBar: process.platform !== 'darwin',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: process.platform === 'darwin' ? { x: 18, y: 18 } : undefined,
     backgroundColor: '#f7f7f2',
@@ -385,20 +463,38 @@ function createMainWindow(): void {
   });
 
   mainWindow.on('close', (evt) => {
-    closeToTrayController.handleClose(evt, mainWindow, {
-      isQuitting,
-      closeToTray: config.closeToTray,
-    });
+    if (isQuitting) return;
+    const behavior = config.closeBehavior ?? (config.closeToTray ? 'tray' : 'quit');
+    if (behavior === 'quit') {
+      isQuitting = true;
+      return;
+    }
+    if (behavior === 'tray') {
+      hideMainWindowToTray(evt);
+      return;
+    }
+    evt.preventDefault();
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (uiIsReady) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      mainWindow.webContents.send('ui:request-close-choice');
+    } else {
+      void promptNativeCloseFallback();
+    }
   });
 
   mainWindow.on('closed', () => {
     closeToTrayController.cancelPendingHide();
+    closeDialogPending = false;
+    uiIsReady = false;
     escapeHatch?.dispose();
     escapeHatch = null;
     mainWindow = null;
   });
 
-  loadActiveUiIntoWindow();
+  loadActiveUiIntoWindow(skipInitialBootstrap);
 }
 
 if (process.env.ONEARK_HOME?.trim()) {
@@ -435,6 +531,13 @@ if (!gotSingleInstanceLock) {
     store.close();
   });
 
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      isQuitting = true;
+      app.quit();
+    }
+  });
+
   app.on('activate', () => {
     showAndFocusWindow(false);
   });
@@ -445,9 +548,7 @@ if (!gotSingleInstanceLock) {
       config = updateConfig({ activeVaultPath: cliVault });
     }
 
-    await tryOpenConfiguredVault();
-    if (isQuitting) return;
-
+    let bootstrappedAtBoot = false;
     if (!process.env.ONEARK_DEV_SERVER_URL) {
       try {
         const boot = ensureActiveUiBootstrapped(getFactoryUiDir(), config.uiDir, {
@@ -455,15 +556,13 @@ if (!gotSingleInstanceLock) {
           snapshotsDir: config.uiSnapshotsDir,
         });
         activeBuildId = boot.buildId;
+        bootstrappedAtBoot = true;
       } catch (err) {
         console.warn('[OneArk] Initial UI bootstrap deferred to escape hatch:', err);
       }
     }
 
     registerPreviewProtocol(store);
-
-    tray = new Tray(createTrayIcon());
-    tray.on('click', () => showAndFocusWindow(false));
 
     registerIpcHandlers({
       getConfig: () => config,
@@ -472,6 +571,8 @@ if (!gotSingleInstanceLock) {
       getWorkspaceError: () => workspaceError,
       getFactoryUiDir,
       store,
+      waitForWorkspaceBoot: () => initialVaultBootPromise ?? Promise.resolve(),
+      resolveWindowClose,
       updatePreferences: (patch: PreferencesPatch) => {
         const prevHotkey = config.globalHotkey;
         config = updateConfig(patch);
@@ -495,6 +596,7 @@ if (!gotSingleInstanceLock) {
       openWorkspaceAt,
       openDemoWorkspace,
       markUiReady: (payload) => {
+        uiIsReady = true;
         escapeHatch?.markReady(payload);
       },
       reloadUi: () => loadActiveUiIntoWindow(),
@@ -502,9 +604,25 @@ if (!gotSingleInstanceLock) {
       sendTestNotification: () => reminderScheduler.sendTestNotification(),
     });
 
+    try {
+      tray = new Tray(createTrayIcon());
+      tray.on('click', () => showAndFocusWindow(false));
+      tray.on('double-click', () => showAndFocusWindow(false));
+    } catch (err) {
+      console.warn('[OneArk] System tray unavailable:', err);
+    }
+
     refreshShellMenus();
-    createMainWindow();
+    // Create and paint the window immediately while vault scanning runs in parallel in background Worker
+    createMainWindow(bootstrappedAtBoot);
     registerGlobalHotkey();
-    reminderScheduler.start();
+
+    initialVaultBootPromise = tryOpenConfiguredVault().finally(() => {
+      initialVaultBootPromise = null;
+      if (!isQuitting) {
+        reminderScheduler.start();
+      }
+    });
+    await initialVaultBootPromise;
   });
 }

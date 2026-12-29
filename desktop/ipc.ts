@@ -72,6 +72,8 @@ export interface IpcRuntimeContext {
   openDemoWorkspace: () => Promise<WorkspaceHealth>;
   markUiReady: (payload: UiReadyPayload) => void;
   reloadUi: () => void;
+  waitForWorkspaceBoot?: () => Promise<void>;
+  resolveWindowClose?: (action: 'tray' | 'quit' | 'cancel', remember: boolean) => AppConfig;
   getNotificationStatus?: () => NotificationStatusPayload;
   sendTestNotification?: () => { delivered: boolean; status: NotificationStatusPayload };
 }
@@ -85,11 +87,18 @@ function errorResponse(err: unknown, fallbackCode: string) {
 }
 
 export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
+  const ensureBooted = async () => {
+    if (ctx.waitForWorkspaceBoot) {
+      await ctx.waitForWorkspaceBoot();
+    }
+  };
+
   function scoped<T>(
     channel: string,
     handler: (event: Electron.IpcMainInvokeEvent, body: T, command: CommandContext) => unknown,
   ) {
-    ipcMain.handle(channel, (event, body, command: CommandContext) => {
+    ipcMain.handle(channel, async (event, body, command: CommandContext) => {
+      await ensureBooted();
       if (
         !command?.workspaceId ||
         !ctx.store.isOpen() ||
@@ -152,7 +161,8 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
       activeFavoriteChecks.delete(checkKey);
     }
   });
-  ipcMain.handle('app:get-state', () => {
+  ipcMain.handle('app:get-state', async () => {
+    await ensureBooted();
     const payload: AppStatePayload = {
       config: ctx.getConfig(),
       platform: process.platform,
@@ -164,10 +174,31 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
     return ok(payload);
   });
 
+  ipcMain.handle(
+    'app:resolve-close',
+    (_evt, body: { action?: 'tray' | 'quit' | 'cancel'; remember?: boolean }) => {
+      try {
+        const action = body?.action === 'tray' || body?.action === 'quit' ? body.action : 'cancel';
+        const remember = Boolean(body?.remember);
+        const nextCfg = ctx.resolveWindowClose ? ctx.resolveWindowClose(action, remember) : ctx.getConfig();
+        return ok(nextCfg);
+      } catch (err) {
+        return errorResponse(err, 'RESOLVE_CLOSE_FAILED');
+      }
+    },
+  );
+
   ipcMain.handle('app:update-preferences', (_evt, body: PreferencesPatch) => {
     try {
       const patch: PreferencesPatch = {};
       if (body && typeof body === 'object') {
+        if (
+          body.closeBehavior === 'ask' ||
+          body.closeBehavior === 'tray' ||
+          body.closeBehavior === 'quit'
+        ) {
+          patch.closeBehavior = body.closeBehavior;
+        }
         if (typeof body.closeToTray === 'boolean') {
           patch.closeToTray = body.closeToTray;
         }
@@ -263,7 +294,8 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
     }
   });
 
-  ipcMain.handle('workspace:health', () => {
+  ipcMain.handle('workspace:health', async () => {
+    await ensureBooted();
     return ok(ctx.store.getHealth());
   });
 
@@ -275,7 +307,8 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
     }
   });
 
-  ipcMain.handle('workspace:scan-summary', () => {
+  ipcMain.handle('workspace:scan-summary', async () => {
+    await ensureBooted();
     try {
       return ok(ctx.store.getScanSummary());
     } catch (err) {
@@ -438,7 +471,8 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
       return errorResponse(error, 'DOC_READ_FAILED');
     }
   });
-  ipcMain.handle('workbench:get-snapshot', () => {
+  ipcMain.handle('workbench:get-snapshot', async () => {
+    await ensureBooted();
     try {
       return ok(ctx.store.getWorkbenchSnapshot(false));
     } catch (err) {
@@ -575,7 +609,8 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
   );
 
   for (const op of taskOperations) {
-    ipcMain.handle('workbench:' + op, (_event, input, context: CommandContext) => {
+    ipcMain.handle('workbench:' + op, async (_event, input, context: CommandContext) => {
+      await ensureBooted();
       try {
         return ok(executeTask(ctx.store.getDataDb(), { ...context, actor: 'user' }, op, input));
       } catch (error) {
@@ -609,10 +644,11 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
 
   ipcMain.handle(
     'workbench:search',
-    (
+    async (
       _evt,
       body: { query?: string; includeArchived?: boolean; excludingInbox?: boolean; pathPrefix?: string },
     ) => {
+      await ensureBooted();
       try {
         return ok(
           ctx.store.searchWorkbench(String(body?.query ?? ''), {
@@ -627,7 +663,8 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
     },
   );
 
-  ipcMain.handle('workbench:get-memory', () => {
+  ipcMain.handle('workbench:get-memory', async () => {
+    await ensureBooted();
     try {
       return ok(ctx.store.getPersonalMemory());
     } catch (err) {
@@ -670,7 +707,8 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
     if (typeof body?.enabled !== 'boolean') return fail('INVALID_DREAM_SCHEDULE', '请选择启用或暂停归纳');
     return ok(setDigestSchedule(ctx.store.getDataDb(), body.enabled));
   });
-  ipcMain.handle('dream:get-activity', () => {
+  ipcMain.handle('dream:get-activity', async () => {
+    await ensureBooted();
     try {
       return ok(ctx.store.getDreamActivitySnapshot());
     } catch (err) {
@@ -678,7 +716,8 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
     }
   });
 
-  ipcMain.handle('dream:list-reviews', (_evt, body?: { status?: ReviewStatus | 'all' }) => {
+  ipcMain.handle('dream:list-reviews', async (_evt, body?: { status?: ReviewStatus | 'all' }) => {
+    await ensureBooted();
     try {
       return ok(ctx.store.listAllReviews(body?.status));
     } catch (err) {
@@ -757,7 +796,8 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
     },
   );
 
-  ipcMain.handle('dream:list-capture-digests', () => {
+  ipcMain.handle('dream:list-capture-digests', async () => {
+    await ensureBooted();
     try {
       return ok(ctx.store.listCaptureDigests());
     } catch (err) {

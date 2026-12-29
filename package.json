@@ -1,6 +1,6 @@
 {
   "name": "oneark",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "OneArk · 不可变桌面薄壳与可演进个人资产成长工作台",
   "main": "dist/desktop/main.js",
   "private": true,

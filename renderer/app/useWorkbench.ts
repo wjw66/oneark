@@ -731,6 +731,37 @@ export function useWorkbench() {
     resetDreamState();
   }
 
+  const closeChoiceAction = ref<'tray' | 'quit'>('tray');
+  const closeChoiceRemember = ref(false);
+  const closeChoiceSubmitting = ref(false);
+
+  function openCloseConfirmModal(): void {
+    closeChoiceAction.value = 'tray';
+    closeChoiceRemember.value = false;
+    openModal('closeConfirm');
+  }
+
+  async function cancelCloseChoice(): Promise<void> {
+    closeModal(true);
+    await window.oneark?.app.resolveClose?.('cancel', false);
+  }
+
+  async function submitCloseChoice(): Promise<void> {
+    if (closeChoiceSubmitting.value) return;
+    closeChoiceSubmitting.value = true;
+    try {
+      const action = closeChoiceAction.value;
+      const remember = closeChoiceRemember.value;
+      closeModal(true);
+      const res = await window.oneark?.app.resolveClose?.(action, remember);
+      if (res?.isSuccess && res.data && appState.value) {
+        appState.value = { ...appState.value, config: res.data };
+      }
+    } finally {
+      closeChoiceSubmitting.value = false;
+    }
+  }
+
   const {
     settingsAction,
     refreshUiSnapshots,
@@ -860,6 +891,13 @@ export function useWorkbench() {
         cleanups.push(
           window.oneark.events.onOpenWebTab(({ url, title }) => {
             if (url) void openExternalUrl(url, title);
+          }),
+        );
+      }
+      if (window.oneark.events.onCloseRequested) {
+        cleanups.push(
+          window.oneark.events.onCloseRequested(() => {
+            openCloseConfirmModal();
           }),
         );
       }
@@ -1000,6 +1038,7 @@ export function useWorkbench() {
       switchPrimaryView,
       openSettings,
       locale,
+      isMac,
       isDemo,
       greetingText,
       showHomeArtifactsCard,
@@ -1110,6 +1149,7 @@ export function useWorkbench() {
       activeHeadingId,
       showBackToTop,
       locale,
+      isMac,
       isDemo,
       displayNameDraft,
       containers,
@@ -1258,6 +1298,11 @@ export function useWorkbench() {
       removeQuickFilePath,
       basenameOf,
       submitQuickNote,
+      closeChoiceAction,
+      closeChoiceRemember,
+      closeChoiceSubmitting,
+      cancelCloseChoice,
+      submitCloseChoice,
     },
     navigationRail: {
       profileMenuOpen,
@@ -1269,6 +1314,7 @@ export function useWorkbench() {
       openSettings,
       currentPage,
       locale,
+      isMac,
       isDemo,
       profilePrimaryLabel,
       profileSecondaryLabel,

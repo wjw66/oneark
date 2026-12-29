@@ -1,8 +1,18 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { ScanReport, ScanCache } from './scanner';
 import type { PersistedAssetRecord } from '../storage/data-db';
 
 const TEXT_TYPES = new Set(['md', 'txt', 'html', 'note']);
+
+function resolveScanWorkerPath(): string {
+  const sibling = path.resolve(__dirname, 'scan-worker.js');
+  if (fs.existsSync(sibling)) return sibling;
+  const fromDesktopDir = path.resolve(__dirname, '../core/vault/scan-worker.js');
+  if (fs.existsSync(fromDesktopDir)) return fromDesktopDir;
+  return require.resolve('./scan-worker');
+}
 
 export function scanInBackground(
   root: string,
@@ -36,7 +46,7 @@ export function scanInBackground(
         }
       : undefined;
   return new Promise<ScanReport>((resolve, reject) => {
-    const worker = new Worker(require.resolve('./scan-worker'), { workerData: { root, previous, known } });
+    const worker = new Worker(resolveScanWorkerPath(), { workerData: { root, previous, known } });
     worker.once('message', resolve);
     worker.once('error', reject);
     worker.once('exit', (code) => reject(new Error('Scan worker exited before response: ' + code)));

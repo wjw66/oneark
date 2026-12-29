@@ -12,6 +12,8 @@ const { registerIpcHandlers } = require('../../dist/desktop/ipc');
 const { getDefaultConfig } = require('../../dist/desktop/config');
 const { registerPreviewScheme, registerPreviewProtocol } = require('../../dist/desktop/preview-protocol');
 const { attachHostWebviewGuards } = require('../../dist/desktop/webview-security');
+const { createAppWindowIcon, createTrayNativeIcon } = require('../../dist/desktop/app-icon');
+const { createTrayIcon } = require('../../dist/desktop/menu-tray');
 registerPreviewScheme();
 const store = new WorkspaceStore();
 const vault = path.join(home, '收藏测试库');
@@ -65,14 +67,45 @@ async function verify() {
   const pdfAssetId = store.getWorkbenchSnapshot(false).docs.find((d) => d.relPath === 'sample-range.pdf')?.assetId;
   assert.ok(pdfAssetId, 'Expected sample-range.pdf to be indexed');
   registerPreviewProtocol(store);
+  let smokeConfig = getDefaultConfig(home, 'win32');
+  const resolvedCloseEvents = [];
   registerIpcHandlers({
     store,
-    getConfig: () => getDefaultConfig(home),
+    getConfig: () => smokeConfig,
     getActiveBuildId: () => 'isolated',
     getWorkspaceError: () => null,
     getAppVersion: () => 'test',
     markUiReady: () => {},
+    updatePreferences: (patch) => {
+      smokeConfig = {
+        ...smokeConfig,
+        ...patch,
+        ...(patch.closeBehavior
+          ? { closeToTray: patch.closeBehavior !== 'quit' }
+          : typeof patch.closeToTray === 'boolean'
+            ? { closeBehavior: patch.closeToTray ? 'tray' : 'quit' }
+            : {}),
+      };
+      return smokeConfig;
+    },
+    resolveWindowClose: (action, remember) => {
+      resolvedCloseEvents.push({ action, remember });
+      if (remember && (action === 'tray' || action === 'quit')) {
+        smokeConfig = {
+          ...smokeConfig,
+          closeBehavior: action,
+          closeToTray: action === 'tray',
+        };
+      }
+      return smokeConfig;
+    },
   });
+
+  // Verify raster PNG tray & window NativeImage icons are non-empty across Windows and macOS
+  assert.equal(createTrayIcon().isEmpty(), false, 'Current platform tray icon must not be empty');
+  assert.equal(createTrayNativeIcon('win32').isEmpty(), false, 'Windows tray icon must not be empty');
+  assert.equal(createTrayNativeIcon('darwin').isEmpty(), false, 'macOS tray icon must not be empty');
+  assert.equal(createAppWindowIcon().isEmpty(), false, 'App window icon must not be empty');
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -281,8 +314,25 @@ async function verify() {
   await wait("Boolean(document.querySelector('.profile-popover'))");
   await run(`Array.from(document.querySelectorAll('.profile-popover .profile-pop-item')).find(el => el.querySelector('kbd'))?.click()`);
   await wait("document.body.innerText.includes('偏好设置') && document.body.innerText.includes('显示称呼')");
+  // Verify close behavior selector (ask / tray / quit) in Settings → General
+  assert.equal(
+    await run("Array.from(document.querySelectorAll('#closeBehaviorSelect option')).map(o => o.value).join(',')"),
+    'ask,tray,quit',
+  );
   await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
   await wait("document.body.innerText.includes('OneArk Popup Tab')");
+
+  // Verify close confirmation dialog ('ui:request-close-choice') allows choosing tray vs quit & remembering preference
+  win.webContents.send('ui:request-close-choice');
+  await wait("Boolean(document.querySelector('#closeConfirmForm'))");
+  await run(`(() => {
+    const rememberBox = document.querySelector('#closeConfirmForm input[type="checkbox"]');
+    rememberBox.click();
+    document.querySelector('#closeConfirmForm').requestSubmit();
+  })()`);
+  await wait("!document.querySelector('#modal[open]')");
+  assert.deepEqual(resolvedCloseEvents, [{ action: 'tray', remember: true }]);
+  assert.equal(smokeConfig.closeBehavior, 'tray');
 
   // Audit P1: verify streaming HTTP Range 206 Partial Content on oneark-preview://media/ via Chromium net.fetch
   const rangeResp = await require('electron').net.fetch(

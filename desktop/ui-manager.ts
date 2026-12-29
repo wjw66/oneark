@@ -5,17 +5,83 @@ import type { UiSnapshotInfo } from './types';
 
 const ACTIVE_SLOT_DIR = 'active';
 const BUILD_STAMP_FILE = '.build-stamp.json';
+export const FACTORY_STAMP_FILE = '.factory-stamp.json';
 const SNAPSHOT_META_FILE = 'snapshot.json';
 const SNAPSHOT_PAYLOAD_DIR = 'payload';
 const DEFAULT_MAX_SNAPSHOTS = 30;
-const IGNORED_UI_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
+const IGNORED_UI_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini', FACTORY_STAMP_FILE]);
 
 import { UiSecurityError, isPathInside } from '../core/vault/path';
 export { UiSecurityError, resolveVaultFilePath } from '../core/vault/path';
 interface BuildStamp {
   factoryBuildId: string;
   appVersion?: string;
+  slotStatKey?: string;
   syncedAt: string;
+}
+
+const statFingerprintCache = new Map<string, { statKey: string; buildId: string }>();
+
+export function computeDirectoryStatKey(dirPath: string): string {
+  if (!fs.existsSync(dirPath)) return 'missing';
+  const hash = crypto.createHash('sha256');
+  let count = 0;
+
+  function walk(currentDir: string, relBase: string): void {
+    const entries = fs
+      .readdirSync(currentDir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const dirent of entries) {
+      if (IGNORED_UI_FILES.has(dirent.name) || dirent.name === BUILD_STAMP_FILE) continue;
+      const abs = path.join(currentDir, dirent.name);
+      const rel = relBase ? `${relBase}/${dirent.name}` : dirent.name;
+      if (dirent.isDirectory()) {
+        walk(abs, rel);
+      } else if (dirent.isFile()) {
+        const st = fs.statSync(abs);
+        count++;
+        hash.update(`${rel}:${st.size}:${st.mtimeMs}:${st.ctimeMs}\0`);
+      }
+    }
+  }
+
+  walk(dirPath, '');
+  return count === 0 ? 'empty' : hash.digest('hex').slice(0, 16);
+}
+
+function getFastFactoryBuildId(factoryUiDir: string): string {
+  const stampFile = path.join(factoryUiDir, FACTORY_STAMP_FILE);
+  if (fs.existsSync(stampFile)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(stampFile, 'utf-8')) as { factoryBuildId?: string; statKey?: string };
+      if (typeof parsed.factoryBuildId === 'string' && parsed.factoryBuildId.trim()) {
+        if (!parsed.statKey || parsed.statKey === computeDirectoryStatKey(factoryUiDir)) {
+          return parsed.factoryBuildId.trim();
+        }
+      }
+    } catch {
+      // Fall back to full content hash below.
+    }
+  }
+  const statKey = computeDirectoryStatKey(factoryUiDir);
+  const cached = statFingerprintCache.get(factoryUiDir);
+  if (cached && cached.statKey === statKey) return cached.buildId;
+  const buildId = computeDirectoryFingerprint(factoryUiDir);
+  statFingerprintCache.set(factoryUiDir, { statKey, buildId });
+  return buildId;
+}
+
+function getFastActiveBuildId(activeDir: string, stamp: BuildStamp | null): string {
+  const statKey = computeDirectoryStatKey(activeDir);
+  if (stamp?.slotStatKey && stamp.slotStatKey === statKey) {
+    statFingerprintCache.set(activeDir, { statKey, buildId: stamp.factoryBuildId });
+    return stamp.factoryBuildId;
+  }
+  const cached = statFingerprintCache.get(activeDir);
+  if (cached && cached.statKey === statKey) return cached.buildId;
+  const buildId = computeDirectoryFingerprint(activeDir);
+  statFingerprintCache.set(activeDir, { statKey, buildId });
+  return buildId;
 }
 
 function renameWithRetrySync(src: string, dest: string): void {
@@ -81,6 +147,7 @@ function readBuildStamp(activeDir: string): BuildStamp | null {
       return {
         factoryBuildId: parsed.factoryBuildId.trim(),
         appVersion: typeof parsed.appVersion === 'string' && parsed.appVersion.trim() ? parsed.appVersion.trim() : undefined,
+        slotStatKey: typeof parsed.slotStatKey === 'string' && parsed.slotStatKey.trim() ? parsed.slotStatKey.trim() : undefined,
         syncedAt: typeof parsed.syncedAt === 'string' ? parsed.syncedAt : '',
       };
     }
@@ -91,9 +158,12 @@ function readBuildStamp(activeDir: string): BuildStamp | null {
 }
 
 function writeBuildStamp(activeDir: string, factoryBuildId: string, appVersion?: string): void {
+  const slotStatKey = computeDirectoryStatKey(activeDir);
+  statFingerprintCache.set(activeDir, { statKey: slotStatKey, buildId: factoryBuildId });
   const stamp: BuildStamp = {
     factoryBuildId,
     ...(appVersion ? { appVersion } : {}),
+    slotStatKey,
     syncedAt: new Date().toISOString(),
   };
   fs.writeFileSync(path.join(activeDir, BUILD_STAMP_FILE), `${JSON.stringify(stamp, null, 2)}\n`, 'utf-8');
@@ -119,7 +189,7 @@ export function ensureActiveUiBootstrapped(
 
   const appVersion = options?.appVersion?.trim() || undefined;
   const activeDir = getActiveUiDir(uiDir);
-  const factoryBuildId = computeDirectoryFingerprint(factoryUiDir);
+  const factoryBuildId = getFastFactoryBuildId(factoryUiDir);
   const activeEntry = path.join(activeDir, 'index.html');
 
   if (!fs.existsSync(activeEntry)) {
@@ -129,7 +199,7 @@ export function ensureActiveUiBootstrapped(
   }
 
   const stamp = readBuildStamp(activeDir);
-  const currentBuildId = computeDirectoryFingerprint(activeDir);
+  const currentBuildId = getFastActiveBuildId(activeDir, stamp);
 
   // Auto-sync when the active slot has not been modified outside factory builds.
   if (stamp && currentBuildId === stamp.factoryBuildId) {
@@ -197,10 +267,11 @@ export function resolveActiveUiEntry(
     throw new UiSecurityError('PATH_OUT_OF_UI_DIR', `界面入口通过符号链接越界: ${entryRel}`);
   }
 
+  const stamp = readBuildStamp(realActiveRoot);
   return {
     entryPath: realCandidate,
     activeDir: realActiveRoot,
-    buildId: computeDirectoryFingerprint(realActiveRoot),
+    buildId: getFastActiveBuildId(realActiveRoot, stamp),
   };
 }
 

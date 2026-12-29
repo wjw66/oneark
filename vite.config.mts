@@ -10,6 +10,7 @@ export default defineConfig({
     outDir: path.resolve(import.meta.dirname, 'dist/renderer'),
     emptyOutDir: true,
     sourcemap: false,
+    modulePreload: false,
   },
   server: {
     host: '127.0.0.1',

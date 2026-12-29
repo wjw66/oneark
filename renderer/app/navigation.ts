@@ -58,4 +58,5 @@ export type ModalKind =
   | 'deleteTodoConfirm'
   | 'purgeTodoConfirm'
   | 'emptyTrashConfirm'
+  | 'closeConfirm'
   | null;

@@ -1,8 +1,8 @@
 import { ref, type Ref } from 'vue';
 import type {
   AppStatePayload,
-  ExternalEditor,
   LocaleCode,
+  PreferencesPatch,
   UiSnapshotInfo,
   WorkbenchSnapshot,
 } from '../../../contracts';
@@ -157,12 +157,7 @@ export function useSettings({
     }
   }
 
-  async function handleUpdatePref(patch: {
-    closeToTray?: boolean;
-    externalEditor?: ExternalEditor;
-    locale?: LocaleCode;
-    displayName?: string;
-  }): Promise<void> {
+  async function handleUpdatePref(patch: PreferencesPatch): Promise<void> {
     if (!window.oneark) return;
     const res = await window.oneark.app.updatePreferences(patch);
     if (res.isSuccess && res.data && appState.value) {

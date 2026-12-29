@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AppConfig, ExternalEditor } from './types';
+import type { AppConfig, CloseBehavior, ExternalEditor } from './types';
 import { normalizeLocale } from './vault/codes';
 
 export function getOneArkHomeDir(customHomeDir?: string): string {
@@ -19,8 +19,9 @@ export function getConfigFilePath(customHomeDir?: string): string {
   return path.join(getOneArkHomeDir(customHomeDir), 'config.json');
 }
 
-export function getDefaultConfig(customHomeDir?: string): AppConfig {
+export function getDefaultConfig(customHomeDir?: string, platform: NodeJS.Platform = process.platform): AppConfig {
   const home = getOneArkHomeDir(customHomeDir);
+  const closeBehavior: CloseBehavior = platform === 'win32' ? 'ask' : 'tray';
   return {
     activeVaultPath: '',
     uiDir: path.join(home, 'ui'),
@@ -28,9 +29,29 @@ export function getDefaultConfig(customHomeDir?: string): AppConfig {
     externalEditor: 'typora',
     globalHotkey: 'CommandOrControl+Shift+K',
     closeToTray: true,
+    closeBehavior,
     locale: 'zh-CN',
     displayName: '',
   };
+}
+
+function normalizeCloseBehavior(
+  rawBehavior: unknown,
+  rawCloseToTray: unknown,
+  platform: NodeJS.Platform = process.platform,
+): { closeBehavior: CloseBehavior; closeToTray: boolean } {
+  if (rawBehavior === 'ask' || rawBehavior === 'tray' || rawBehavior === 'quit') {
+    return {
+      closeBehavior: rawBehavior,
+      closeToTray: rawBehavior !== 'quit',
+    };
+  }
+  if (rawCloseToTray === false) {
+    return { closeBehavior: 'quit', closeToTray: false };
+  }
+  // Legacy config without explicit closeBehavior: Windows prompts once so user can choose tray vs quit
+  const fallback: CloseBehavior = platform === 'win32' ? 'ask' : 'tray';
+  return { closeBehavior: fallback, closeToTray: true };
 }
 
 function normalizeDisplayName(value: unknown, fallback: string): string {
@@ -45,8 +66,8 @@ function normalizeEditor(value: unknown, fallback: ExternalEditor): ExternalEdit
   return fallback;
 }
 
-export function loadConfig(customHomeDir?: string): AppConfig {
-  const defaults = getDefaultConfig(customHomeDir);
+export function loadConfig(customHomeDir?: string, platform: NodeJS.Platform = process.platform): AppConfig {
+  const defaults = getDefaultConfig(customHomeDir, platform);
   const configPath = getConfigFilePath(customHomeDir);
 
   if (!fs.existsSync(configPath)) {
@@ -57,6 +78,7 @@ export function loadConfig(customHomeDir?: string): AppConfig {
   try {
     const raw = fs.readFileSync(configPath, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<AppConfig>;
+    const closePrefs = normalizeCloseBehavior(parsed.closeBehavior, parsed.closeToTray, platform);
     return {
       activeVaultPath:
         typeof parsed.activeVaultPath === 'string'
@@ -75,10 +97,8 @@ export function loadConfig(customHomeDir?: string): AppConfig {
         typeof parsed.globalHotkey === 'string' && parsed.globalHotkey.trim()
           ? parsed.globalHotkey.trim()
           : defaults.globalHotkey,
-      closeToTray:
-        typeof parsed.closeToTray === 'boolean'
-          ? parsed.closeToTray
-          : defaults.closeToTray,
+      closeToTray: closePrefs.closeToTray,
+      closeBehavior: closePrefs.closeBehavior,
       locale: normalizeLocale(parsed.locale, defaults.locale),
       displayName: normalizeDisplayName(parsed.displayName, defaults.displayName),
     };
@@ -104,11 +124,24 @@ export function saveConfig(config: AppConfig, customHomeDir?: string): void {
 export function updateConfig(
   patch: Partial<AppConfig>,
   customHomeDir?: string,
+  platform: NodeJS.Platform = process.platform,
 ): AppConfig {
-  const current = loadConfig(customHomeDir);
+  const current = loadConfig(customHomeDir, platform);
+  let nextCloseBehavior: CloseBehavior = current.closeBehavior;
+  let nextCloseToTray: boolean = current.closeToTray;
+  if (patch.closeBehavior === 'ask' || patch.closeBehavior === 'tray' || patch.closeBehavior === 'quit') {
+    nextCloseBehavior = patch.closeBehavior;
+    nextCloseToTray = patch.closeBehavior !== 'quit';
+  } else if (typeof patch.closeToTray === 'boolean') {
+    nextCloseToTray = patch.closeToTray;
+    nextCloseBehavior = patch.closeToTray ? 'tray' : 'quit';
+  }
+
   const next: AppConfig = {
     ...current,
     ...patch,
+    closeToTray: nextCloseToTray,
+    closeBehavior: nextCloseBehavior,
     uiDir: patch.uiDir ? expandHome(patch.uiDir) : current.uiDir,
     uiSnapshotsDir: patch.uiSnapshotsDir
       ? expandHome(patch.uiSnapshotsDir)

@@ -14,6 +14,7 @@ const {
     quickFilePaths, quickError, quickSaving, quickDropHover, setQuickKind, handlePickCaptureFiles,
     onQuickFileDrop, removeQuickFilePath, basenameOf, submitQuickNote,
     favorites, favoriteUrlDraft, favoriteTitleDraft, openFavoriteLink, submitFavoriteLink,
+    closeChoiceAction, closeChoiceRemember, closeChoiceSubmitting, cancelCloseChoice, submitCloseChoice,
 } = props.model;
 </script>
 
@@ -23,7 +24,7 @@ const {
       id="modal"
       :ref="props.model.modalRef"
       :class="{ comparison: modalKind === 'reviewDetail', 'has-open-pop': Boolean(modalDatePickerOpen) }"
-      @cancel.prevent="closeModal()"
+      @cancel.prevent="modalKind === 'closeConfirm' ? cancelCloseChoice() : closeModal()"
       @click="handleModalBackdropClick"
       @wheel="onModalWheel"
     >
@@ -396,6 +397,60 @@ const {
             {{ tr('todos.trashEmptyBtn') }}
           </button>
         </div>
+      </template>
+
+      <template v-else-if="modalKind === 'closeConfirm'">
+        <div class="head">
+          <h2 id="modalTitle">{{ tr('settings.closeModalTitle') }}</h2>
+          <button class="tiny" aria-label="Close" :disabled="closeChoiceSubmitting" @click="cancelCloseChoice">
+            <i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path :d="ICON_PATHS.x" /></svg></i>
+          </button>
+        </div>
+        <form id="closeConfirmForm" @submit.prevent="submitCloseChoice">
+          <p class="delete-confirm-lead" style="margin-bottom: 10px">{{ tr('settings.closeModalLead') }}</p>
+          <div class="close-choice-list" role="radiogroup" :aria-label="tr('settings.closeModalTitle')">
+            <button
+              type="button"
+              role="radio"
+              class="close-choice-card"
+              :class="{ active: closeChoiceAction === 'tray' }"
+              :aria-checked="closeChoiceAction === 'tray'"
+              @click="closeChoiceAction = 'tray'"
+            >
+              <span class="close-choice-radio" aria-hidden="true"></span>
+              <span class="close-choice-body">
+                <b>{{ tr('settings.closeCardTrayTitle') }}</b>
+                <small>{{ tr('settings.closeCardTrayDesc') }}</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              class="close-choice-card"
+              :class="{ active: closeChoiceAction === 'quit' }"
+              :aria-checked="closeChoiceAction === 'quit'"
+              @click="closeChoiceAction = 'quit'"
+            >
+              <span class="close-choice-radio" aria-hidden="true"></span>
+              <span class="close-choice-body">
+                <b>{{ tr('settings.closeCardQuitTitle') }}</b>
+                <small>{{ tr('settings.closeCardQuitDesc') }}</small>
+              </span>
+            </button>
+          </div>
+          <label class="close-remember-row">
+            <input v-model="closeChoiceRemember" type="checkbox" />
+            <span>{{ tr('settings.closeRemember') }}</span>
+          </label>
+          <div class="foot">
+            <button type="button" class="btn" :disabled="closeChoiceSubmitting" @click="cancelCloseChoice">
+              {{ tr('btn.close') }}
+            </button>
+            <button type="submit" class="btn primary" :disabled="closeChoiceSubmitting">
+              {{ tr('settings.closeConfirmBtn') }}
+            </button>
+          </div>
+        </form>
       </template>
 
       <template v-else-if="modalKind === 'reviewDetail' && selectedReview">

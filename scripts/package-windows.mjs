@@ -1,8 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { build as viteBuild } from 'vite';
+
+const require = createRequire(import.meta.url);
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dist = path.join(root, 'dist');
@@ -67,13 +71,83 @@ const resources = path.join(out, 'resources');
 fs.rmSync(path.join(resources, 'default_app.asar'), { force: true });
 const appDir = path.join(resources, 'app');
 fs.mkdirSync(path.join(appDir, 'dist'), { recursive: true });
-fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify({
-  name: app.name, productName: 'OneArk', version: app.version, main: app.main,
-}, null, 2) + '\n');
 for (const folder of ['desktop', 'core', 'contracts', 'cli']) {
   fs.cpSync(path.join(dist, folder), path.join(appDir, 'dist', folder), { recursive: true });
 }
-fs.cpSync(path.join(dist, 'renderer'), path.join(resources, 'default-ui'), { recursive: true });
+
+// Bundle Electron main process & scan-worker into single CJS files to eliminate 150+ NTFS/Defender cold-boot file opens on Windows
+await viteBuild({
+  configFile: false,
+  logLevel: 'silent',
+  build: {
+    ssr: path.join(root, 'desktop', 'main.ts'),
+    outDir: path.join(appDir, 'dist', 'desktop'),
+    emptyOutDir: false,
+    sourcemap: false,
+    minify: false,
+    rolldownOptions: {
+      external: ['electron', /^node:/],
+      output: {
+        format: 'cjs',
+        entryFileNames: 'main.bundle.cjs',
+        codeSplitting: false,
+      },
+    },
+  },
+});
+await viteBuild({
+  configFile: false,
+  logLevel: 'silent',
+  build: {
+    ssr: path.join(root, 'core', 'vault', 'scan-worker.ts'),
+    outDir: path.join(appDir, 'dist', 'core', 'vault'),
+    emptyOutDir: false,
+    sourcemap: false,
+    minify: false,
+    rolldownOptions: {
+      external: ['electron', /^node:/],
+      output: {
+        format: 'cjs',
+        entryFileNames: 'scan-worker.js',
+        codeSplitting: false,
+      },
+    },
+  },
+});
+
+fs.writeFileSync(
+  path.join(appDir, 'package.json'),
+  JSON.stringify(
+    {
+      name: app.name,
+      productName: 'OneArk',
+      version: app.version,
+      main: 'dist/desktop/main.bundle.cjs',
+    },
+    null,
+    2,
+  ) + '\n',
+);
+
+const defaultUiDest = path.join(resources, 'default-ui');
+fs.cpSync(path.join(dist, 'renderer'), defaultUiDest, { recursive: true });
+const {
+  computeDirectoryFingerprint,
+  computeDirectoryStatKey,
+  FACTORY_STAMP_FILE,
+} = require(path.join(dist, 'desktop', 'ui-manager.js'));
+fs.writeFileSync(
+  path.join(defaultUiDest, FACTORY_STAMP_FILE),
+  JSON.stringify(
+    {
+      factoryBuildId: computeDirectoryFingerprint(defaultUiDest),
+      statKey: computeDirectoryStatKey(defaultUiDest),
+    },
+    null,
+    2,
+  ) + '\n',
+  'utf8',
+);
 fs.copyFileSync(path.join(root, 'LICENSE'), path.join(out, 'OneArk-LICENSE.txt'));
 fs.writeFileSync(
   path.join(out, 'oneark-cli.cmd'),

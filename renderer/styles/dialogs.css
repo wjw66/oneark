@@ -61,7 +61,7 @@ dialog .tiny {
   max-width: none;
 }
 
-input:where(:not([type="checkbox"])),
+input:where(:not([type="checkbox"]):not([type="radio"])),
 textarea {
   width: 100%;
   background: #fff;
@@ -69,6 +69,94 @@ textarea {
   border-radius: 10px;
   padding: 12px;
   margin: 10px 0;
+}
+
+.close-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0 14px;
+}
+
+.close-choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.close-choice-card:hover {
+  border-color: #1b604f66;
+  background: #f9fbf9;
+}
+
+.close-choice-card.active {
+  border-color: var(--pine);
+  background: #eef5f1;
+  box-shadow: 0 0 0 1px var(--pine) inset;
+}
+
+.close-choice-radio {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 1.8px solid var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+}
+
+.close-choice-card.active .close-choice-radio {
+  border-color: var(--pine);
+}
+
+.close-choice-card.active .close-choice-radio::after {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--pine);
+}
+
+.close-choice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.close-choice-body b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.close-choice-body small {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.close-remember-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  margin-top: 2px;
 }
 
 textarea {
