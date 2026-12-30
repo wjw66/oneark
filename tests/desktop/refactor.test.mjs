@@ -401,6 +401,9 @@ test('R2/R7: openInBackground returns typed path errors and resetDemoData refres
 });
 
 test('Audit P1/P2: warm openInBackground skips unchanged disk writes, rescanInBackground serializes watcher sync without STALE_SCAN, and ino=0 never causes false rename pairing', async (t) => {
+  // 清理钩子按注册顺序执行，Windows 删除临时目录前必须先释放第二个数据库连接。
+  const store2 = new WorkspaceStore();
+  t.after(() => store2.close());
   const { store, vault, file } = fixture(t);
   for (let i = 0; i < 25; i++) {
     file(`notes/doc-${i}.md`, `# Document ${i}\n\nWarm cache verification payload ${i}.`);
@@ -409,8 +412,6 @@ test('Audit P1/P2: warm openInBackground skips unchanged disk writes, rescanInBa
   store.close();
 
   // Warm reopen via openInBackground should reuse readPriorDiskScanSeed and perform 0 asset row rewrites
-  const store2 = new WorkspaceStore();
-  t.after(() => store2.close());
   await store2.openInBackground(vault);
   const db2 = store2.getDataDb();
   let syncBatchCalls = 0;
