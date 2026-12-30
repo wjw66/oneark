@@ -239,6 +239,7 @@ async function verify() {
     const canvasRight = outline ? outline.left : area.clientWidth + areaRect.left;
     return {
       width: paper.width,
+      canvasWidth: canvasRight - areaRect.left,
       offset: (paper.left + paper.right) / 2 - (areaRect.left + canvasRight) / 2,
       gap: outline ? outline.left - paper.right : null,
       tocWidth: outline ? outline.width : 0,
@@ -262,7 +263,9 @@ async function verify() {
   await click('.workspace .reading-width-btn');
   const full2k = await outlineGeometry();
   assert.ok(
-    full2k.width >= 2300 && Math.abs(full2k.gap) < 1.5,
+    // Windows 常驻滚动条占用布局宽度，全宽以大纲左侧实际可用区域为准。
+    full2k.tocWidth > 0 && Math.abs(full2k.width - full2k.canvasWidth) < 1.5 &&
+      Math.abs(full2k.offset) < 1 && Math.abs(full2k.gap) < 1.5,
     'Full width mode must fill 100% of reading canvas beside docked outline: ' + JSON.stringify(full2k),
   );
   await click('.workspace .reading-width-btn');
