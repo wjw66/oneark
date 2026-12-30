@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTrash } from '../trash/useTrash';
 import type { CloseBehavior, ExternalEditor, LocaleCode, SemanticRoleCode } from '../../../contracts';
 import { labelContainer, labelSemanticRole, labelSkipReason } from '../../i18n';
 
@@ -11,6 +12,7 @@ function formatHotkeyLabel(raw: string, mac: boolean): string {
     .replace('CommandOrControl', mac ? '⌘' : 'Ctrl')
     .replace('Shift', mac ? '⇧' : 'Shift');
 }
+const trash = useTrash();
 </script>
 
 <template>
@@ -318,6 +320,15 @@ function formatHotkeyLabel(raw: string, mac: boolean): string {
             </div>
           </div>
 
+          <div v-if="trash.rows.value.some(row => row.cleared)" class="card settings-card">
+            <div class="head"><h2>{{ locale === 'en-US' ? 'Excluded files' : '扫描排除列表' }}</h2></div>
+            <div v-for="row in trash.rows.value.filter(item => item.cleared)" :key="row.assetId" class="sys-row">
+              <span><b>{{ row.title }}</b><small>{{ row.relPath }}</small></span>
+              <button class="btn" :disabled="props.model.isReadOnlyVault.value" @click="trash.restore(row.assetId)">
+                {{ locale === 'en-US' ? 'Include again' : '重新收录' }}
+              </button>
+            </div>
+          </div>
           <div v-if="appState" class="card settings-card">
             <div class="head"><h2>{{ tr('settings.uiRecoveryTitle') }}</h2></div>
             <div class="sys-row">

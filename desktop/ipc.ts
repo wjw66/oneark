@@ -26,12 +26,20 @@ import {
   ok,
   type AppConfig,
   type AppStatePayload,
+  type CreateVaultDocInput,
+  type CreateVaultFolderInput,
   type NotificationStatusPayload,
   type PreferencesPatch,
   type QuickCaptureInput,
+  type RenameVaultDocInput,
+  type RenameVaultFolderInput,
+  type RestoreDocRevisionInput,
   type ReviewDecisionInput,
   type ReviewStatus,
+  type SavePastedImageInput,
+  type SaveVaultDocInput,
   type SemanticRoleCode,
+  type ToggleDocTaskInput,
   type UiReadyPayload,
   type UpdateMemoryBlockInput,
   type WorkspaceHealth,
@@ -697,6 +705,157 @@ export function registerIpcHandlers(ctx: IpcRuntimeContext): void {
       return ok(ctx.store.resetDemoData());
     } catch (err) {
       return errorResponse(err, 'RESET_DEMO_FAILED');
+    }
+  });
+
+  // M4-04 (022-document-editor): Document authoring & vault file lifecycle IPC handlers
+  scoped('docs:create-folder', (_evt, body: CreateVaultFolderInput) => {
+    try {
+      return ok(
+        ctx.store.createVaultFolder({
+          parentRelPath: typeof body?.parentRelPath === 'string' ? body.parentRelPath : '',
+          folderName: String(body?.folderName ?? ''),
+        }),
+      );
+    } catch (err) {
+      return errorResponse(err, 'CREATE_FOLDER_FAILED');
+    }
+  });
+
+  scoped('docs:create', (_evt, body: CreateVaultDocInput) => {
+    try {
+      return ok(
+        ctx.store.createVaultDoc({
+          dirRelPath: typeof body?.dirRelPath === 'string' ? body.dirRelPath : '',
+          fileName: String(body?.fileName ?? ''),
+          ext: body?.ext === 'txt' ? 'txt' : 'md',
+          initialBody: typeof body?.initialBody === 'string' ? body.initialBody : '',
+          autoRename: Boolean(body?.autoRename),
+        }),
+      );
+    } catch (err) {
+      return errorResponse(err, 'CREATE_DOC_FAILED');
+    }
+  });
+
+  scoped('docs:save', (_evt, body: SaveVaultDocInput) => {
+    try {
+      return ok(
+        ctx.store.saveVaultDoc({
+          assetId: String(body?.assetId ?? ''),
+          content: typeof body?.content === 'string' ? body.content : '',
+          expectedMtimeMs:
+            typeof body?.expectedMtimeMs === 'number' && Number.isFinite(body.expectedMtimeMs)
+              ? body.expectedMtimeMs
+              : undefined,
+          expectedHash: typeof body?.expectedHash === 'string' ? body.expectedHash : undefined,
+          sessionBaselineHash:
+            typeof body?.sessionBaselineHash === 'string' ? body.sessionBaselineHash : undefined,
+          forceOverwrite: Boolean(body?.forceOverwrite),
+        }),
+      );
+    } catch (err) {
+      return errorResponse(err, 'SAVE_DOC_FAILED');
+    }
+  });
+
+  scoped('docs:restore-revision', (_evt, body: RestoreDocRevisionInput) => {
+    try {
+      return ok(
+        ctx.store.restoreDocRevision({
+          assetId: String(body?.assetId ?? ''),
+          revisionHash: String(body?.revisionHash ?? ''),
+        }),
+      );
+    } catch (err) {
+      return errorResponse(err, 'RESTORE_REVISION_FAILED');
+    }
+  });
+
+  scoped('docs:toggle-task', (_evt, body: ToggleDocTaskInput) => {
+    try {
+      return ok(
+        ctx.store.toggleDocTask({
+          assetId: String(body?.assetId ?? ''),
+          taskIndex: Number(body?.taskIndex ?? -1),
+          checked: Boolean(body?.checked),
+          expectedMtimeMs:
+            typeof body?.expectedMtimeMs === 'number' ? body.expectedMtimeMs : undefined,
+          expectedHash: typeof body?.expectedHash === 'string' ? body.expectedHash : undefined,
+        }),
+      );
+    } catch (err) {
+      return errorResponse(err, 'TOGGLE_DOC_TASK_FAILED');
+    }
+  });
+
+  scoped('docs:rename', (_evt, body: RenameVaultDocInput) => {
+    try {
+      return ok(
+        ctx.store.renameVaultDoc({
+          assetId: String(body?.assetId ?? ''),
+          newName: String(body?.newName ?? ''),
+          targetDirRelPath:
+            typeof body?.targetDirRelPath === 'string' ? body.targetDirRelPath : undefined,
+        }),
+      );
+    } catch (err) {
+      return errorResponse(err, 'RENAME_DOC_FAILED');
+    }
+  });
+
+  scoped('docs:rename-folder', (_evt, body: RenameVaultFolderInput) => {
+    try {
+      return ok(
+        ctx.store.renameVaultFolder({
+          folderRelPath: String(body?.folderRelPath ?? ''),
+          newFolderName: String(body?.newFolderName ?? ''),
+        }),
+      );
+    } catch (err) {
+      return errorResponse(err, 'RENAME_FOLDER_FAILED');
+    }
+  });
+
+  scoped('docs:preview-removal', (_, body: { assetId: string }) => ok(ctx.store.previewRemoval(body.assetId)));
+  scoped('docs:trash', async (_, body: { assetId: string; mode: 'platform' | 'local'; token?: string }) => {
+    try {
+      return ok(await ctx.store.removeDocument(body.assetId, body.mode, body.token, file => shell.trashItem(file)));
+    } catch (err) {
+      return errorResponse(err, 'TRASH_DOC_FAILED');
+    }
+  });
+  scoped('docs:restore-removed', async (_, body: { assetId: string; choose?: boolean }, command) => {
+    try {
+      let selected: string | undefined;
+      if (body.choose) {
+        const picked = await dialog.showOpenDialog({ properties: ['openFile'], defaultPath: ctx.store.getVaultPath() });
+        if (picked.canceled || !picked.filePaths[0]) return ok(false);
+        if (ctx.store.getDataDb().getWorkspaceId() !== command.workspaceId) return fail('WORKSPACE_CHANGED', '知识库已变化。');
+        selected = picked.filePaths[0];
+      }
+      ctx.store.restoreDocument(body.assetId, selected);
+      return ok(true);
+    } catch (err) {
+      return errorResponse(err, 'RESTORE_DOC_FAILED');
+    }
+  });
+  scoped('docs:clear-trash', (_, body: { ids: string[] }) => {
+    ctx.store.clearDocumentTrash(body.ids);
+    return ok(true);
+  });
+
+  scoped('docs:paste-image', (_evt, body: SavePastedImageInput) => {
+    try {
+      return ok(
+        ctx.store.savePastedImage({
+          docAssetId: String(body?.docAssetId ?? ''),
+          dataUrl: String(body?.dataUrl ?? ''),
+          mimeType: typeof body?.mimeType === 'string' ? body.mimeType : undefined,
+        }),
+      );
+    } catch (err) {
+      return errorResponse(err, 'PASTE_IMAGE_FAILED');
     }
   });
 

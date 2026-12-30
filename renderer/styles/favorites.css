@@ -1,5 +1,5 @@
 .favorites-workspace {
-  max-width: 1260px;
+  max-width: clamp(1260px, 92vw, 2080px);
   margin-inline: auto;
   padding-block: 6px 32px;
 }

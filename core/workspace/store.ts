@@ -8,6 +8,9 @@ import { DatabaseSync } from 'node:sqlite';
 import type {
   BackupResult,
   CaptureDigestRecord,
+  CreateVaultDocInput,
+  CreateVaultFolderInput,
+  CreateVaultFolderResult,
   DeleteTodoResult,
   DreamActivitySnapshot,
   DreamHandoffIngestResult,
@@ -18,15 +21,25 @@ import type {
   QuickCaptureInput,
   QuickCaptureResult,
   RebuildIndexResult,
+  RenameVaultDocInput,
+  RenameVaultFolderInput,
+  RenameVaultFolderResult,
   RescanResult,
+  RestoreDocRevisionInput,
   ReviewDecisionInput,
   ReviewDecisionResult,
   ReviewStatus,
+  SavePastedImageInput,
+  SavePastedImageResult,
+  SaveVaultDocInput,
+  SaveVaultDocResult,
   ScanSummary,
   SemanticRoleCode,
   TodoCreateInput,
   TodoDeferPreset,
   TodoPatch,
+  ToggleDocTaskInput,
+  TrashVaultDocResult,
   UpdateMemoryBlockInput,
   VaultChangeEvent,
   WorkbenchBrief,
@@ -50,6 +63,7 @@ import {
 import { DataDb, StorageError, type PersistedAssetRecord } from '../storage/data-db';
 import { IndexDb } from '../storage/index-db';
 import { MemoryService } from '../modules/memory/service';
+import { DocumentEditorService, type TrashFileHandler } from '../modules/docs/editor-service';
 
 import { CaptureService } from '../modules/capture/service';
 import { computeIncrementalManifest, type IncrementalManifestOptions } from '../modules/dream/incremental';
@@ -334,12 +348,13 @@ export class WorkspaceStore {
     const db = this.getDataDb();
     if (db.getMode() !== 'real') return this.rescanVault();
     const mountAtStart = this.mountEpoch;
+    const syncAtStart = this.syncEpoch;
     const vaultAtStart = this.vaultPath;
     const task = (async () => {
       const report = await scanInBackground(vaultAtStart, [], [], null, []);
       if (db !== this.dataDb || mountAtStart !== this.mountEpoch)
         throw new StorageError('STALE_SCAN', '资料已变化，请重新扫描');
-      return this.rescanVault(report);
+      return this.rescanVault(syncAtStart === this.syncEpoch ? report : undefined);
     })();
     this.activeRescanPromise = task;
     try {
@@ -571,13 +586,15 @@ export class WorkspaceStore {
 
     if (isReal) {
       briefSourceDirs = normalizeBriefSourceDirs(this.vaultPath, snap.briefSourceDirs);
+      const excluded = new Set(this.getDataDb().assets.documentTrash().map(row => row.relPath));
+      for (const doc of snap.docs) excluded.delete(doc.relPath);
       briefs = discoverDiskBriefs({
         vaultPath: this.vaultPath,
         todayIso: snap.sampleDay,
         docs: snap.docs,
         containers: snap.containers,
         configuredDirs: briefSourceDirs,
-      });
+      }).filter(brief => !excluded.has(brief.relPath));
       recommendedBriefDirs = discoverBriefDirSuggestions(this.vaultPath, snap.containers, briefSourceDirs);
     }
 
@@ -761,6 +778,10 @@ export class WorkspaceStore {
     return this.getDataDb().deleteSubtask(subtaskId);
   }
 
+  reorderSubtasks(taskId: string, orderedSubtaskIds: string[]): WorkbenchTodo {
+    return this.getDataDb().reorderSubtasks(taskId, orderedSubtaskIds);
+  }
+
   attachTodoAsSubtask(
     parentTaskId: string,
     sourceTaskId: string,
@@ -787,6 +808,7 @@ export class WorkspaceStore {
       throw new StorageError('NOT_DEMO_WORKSPACE', '仅演示工作空间支持重置演示数据，正式库受保护。');
     }
     dataDb.seedDemoData(true);
+    dataDb.deleteSetting('document_trash');
     this.rebuildIndex('reset-demo');
     return this.getWorkbenchSnapshot(false);
   }
@@ -823,6 +845,98 @@ export class WorkspaceStore {
   }
 
   private syncEpoch = 0;
+  private recentSelfWrites = new Map<string, { fingerprint: string; sha256: string; expiresAt: number }>();
+
+  private recordSelfWrite(assetId: string, fingerprint: string, sha256: string): void {
+    const now = Date.now();
+    for (const [key, entry] of this.recentSelfWrites) {
+      if (entry.expiresAt <= now) this.recentSelfWrites.delete(key);
+    }
+    this.recentSelfWrites.set(assetId, {
+      fingerprint,
+      sha256,
+      expiresAt: now + 15_000,
+    });
+    this.cachedCatalogExtras = null;
+  }
+
+  private docEditor(): DocumentEditorService {
+    return new DocumentEditorService(
+      this.vaultPath,
+      this.arkDir,
+      this.getDataDb(),
+      this.getIndexDb(),
+      () => this.isReadOnly(),
+      (assetId, fingerprint, sha256) => this.recordSelfWrite(assetId, fingerprint, sha256),
+    );
+  }
+
+  createVaultFolder(input: CreateVaultFolderInput): CreateVaultFolderResult {
+    this.syncEpoch++;
+    return this.docEditor().createVaultFolder(input);
+  }
+
+  createVaultDoc(input: CreateVaultDocInput): WorkbenchDoc {
+    this.syncEpoch++;
+    return this.docEditor().createVaultDoc(input);
+  }
+
+  saveVaultDoc(input: SaveVaultDocInput): SaveVaultDocResult {
+    this.syncEpoch++;
+    return this.docEditor().saveVaultDoc(input);
+  }
+
+  restoreDocRevision(input: RestoreDocRevisionInput): SaveVaultDocResult {
+    this.syncEpoch++;
+    return this.docEditor().restoreDocRevision(input);
+  }
+
+  toggleDocTask(input: ToggleDocTaskInput): SaveVaultDocResult {
+    this.syncEpoch++;
+    return this.docEditor().toggleDocTask(input);
+  }
+
+  renameVaultDoc(input: RenameVaultDocInput): WorkbenchDoc {
+    this.syncEpoch++;
+    return this.docEditor().renameVaultDoc(input);
+  }
+
+  renameVaultFolder(input: RenameVaultFolderInput): RenameVaultFolderResult {
+    this.syncEpoch++;
+    return this.docEditor().renameVaultFolder(input);
+  }
+
+  trashVaultDoc(assetId: string, trashHandler?: TrashFileHandler): Promise<TrashVaultDocResult> {
+    this.syncEpoch++;
+    return this.docEditor().trashVaultDoc(assetId, trashHandler);
+  }
+
+  previewRemoval(assetId: string) {
+    return this.docEditor().previewRemoval(assetId);
+  }
+
+  async removeDocument(assetId: string, mode: 'platform' | 'local', token?: string, trash?: TrashFileHandler) {
+    this.syncEpoch++;
+    const result = await this.docEditor().removeDocument(assetId, mode, token, trash);
+    this.syncEpoch++;
+    return result;
+  }
+
+  restoreDocument(assetId: string, selectedPath?: string) {
+    this.syncEpoch++;
+    return this.docEditor().restoreDocument(assetId, selectedPath);
+  }
+
+  clearDocumentTrash(ids: string[]) {
+    if (this.isReadOnly()) throw new StorageError('VAULT_READ_ONLY', '只读知识库无法清空回收站。');
+    this.getDataDb().assets.clearDocumentTrash(ids);
+  }
+
+  savePastedImage(input: SavePastedImageInput): SavePastedImageResult {
+    this.syncEpoch++;
+    return this.docEditor().savePastedImage(input);
+  }
+
   async syncInBackground(paths: string[] = []) {
     const db = this.getDataDb();
     if (this.activeRescanPromise) {
@@ -857,6 +971,32 @@ export class WorkspaceStore {
       incremental: true,
       report,
     });
+    if (this.recentSelfWrites.size > 0) {
+      const now = Date.now();
+      for (const [key, entry] of this.recentSelfWrites) {
+        if (entry.expiresAt <= now) this.recentSelfWrites.delete(key);
+      }
+      if (changes.updatedIds.length > 0 && this.recentSelfWrites.size > 0) {
+        changes.updatedIds = changes.updatedIds.filter((id) => {
+          const selfWrite = this.recentSelfWrites.get(id);
+          if (!selfWrite) return true;
+          const current = this.dataDb?.assets.getActiveAssetById(id);
+          if (current && current.fingerprint === selfWrite.fingerprint) {
+            return false;
+          }
+          this.recentSelfWrites.delete(id);
+          return true;
+        });
+      }
+      if (changes.addedIds.length > 0 && this.recentSelfWrites.size > 0) {
+        changes.addedIds = changes.addedIds.filter((id) => {
+          const selfWrite = this.recentSelfWrites.get(id);
+          if (!selfWrite) return true;
+          const current = this.dataDb?.assets.getActiveAssetById(id);
+          return !(current && current.fingerprint === selfWrite.fingerprint);
+        });
+      }
+    }
     changes.workspaceId = this.dataDb.getWorkspaceId();
     let proposalsAbsorbed = false;
     if (countHandoffInbox(this.vaultPath) > 0) {
@@ -1035,6 +1175,7 @@ export class WorkspaceStore {
     this.syncEpoch++;
     this.activeRescanPromise = null;
     this.cachedCatalogExtras = null;
+    this.recentSelfWrites.clear();
     this.briefCache.clear();
     this.indexDb?.close();
     this.dataDb?.close();

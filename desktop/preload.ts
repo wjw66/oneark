@@ -9,6 +9,9 @@ import type {
   AppStatePayload,
   BackupResult,
   CaptureDigestRecord,
+  CreateVaultDocInput,
+  CreateVaultFolderInput,
+  CreateVaultFolderResult,
   DeleteTodoResult,
   DreamActivitySnapshot,
   DreamHandoffIngestResult,
@@ -32,15 +35,26 @@ import type {
   ReaderSkinPack,
   RebuildIndexResult,
   ReminderFiredPayload,
+  RenameVaultDocInput,
+  RenameVaultFolderInput,
+  RenameVaultFolderResult,
   RescanResult,
+  RestoreDocRevisionInput,
   ReviewDecisionInput,
   ReviewDecisionResult,
   ReviewStatus,
+  SavePastedImageInput,
+  SavePastedImageResult,
+  SaveVaultDocInput,
+  SaveVaultDocResult,
   ScanSummary,
   SemanticRoleCode,
   TodoCreateInput,
   TodoDeferPreset,
   TodoPatch,
+  ToggleDocTaskInput,
+  TrashVaultDocResult,
+  RemovalPreview,
   UiReadyPayload,
   UiSnapshotInfo,
   UpdateMemoryBlockInput,
@@ -211,6 +225,11 @@ const onearkBridge = {
       command('workbench:toggle-subtask', { subtaskId }),
     deleteSubtask: (subtaskId: string): Promise<ApiResponse<WorkbenchTodo>> =>
       command('workbench:delete-subtask', { subtaskId }),
+    reorderSubtasks: (
+      taskId: string,
+      orderedSubtaskIds: string[],
+    ): Promise<ApiResponse<WorkbenchTodo>> =>
+      command('workbench:reorder-subtasks', { taskId, orderedSubtaskIds }),
     attachTodoAsSubtask: (
       parentTaskId: string,
       sourceTaskId: string,
@@ -236,6 +255,31 @@ const onearkBridge = {
     updateMemoryBlock: (input: UpdateMemoryBlockInput): Promise<ApiResponse<PersonalMemorySnapshot>> =>
       command('workbench:update-memory-block', input),
     resetDemo: (): Promise<ApiResponse<WorkbenchSnapshot>> => command('workbench:reset-demo'),
+  },
+  docs: {
+    createFolder: (input: CreateVaultFolderInput): Promise<ApiResponse<CreateVaultFolderResult>> =>
+      command('docs:create-folder', input),
+    create: (input: CreateVaultDocInput): Promise<ApiResponse<WorkbenchDoc>> =>
+      command('docs:create', input),
+    save: (input: SaveVaultDocInput): Promise<ApiResponse<SaveVaultDocResult>> =>
+      command('docs:save', input),
+    restoreRevision: (input: RestoreDocRevisionInput): Promise<ApiResponse<SaveVaultDocResult>> =>
+      command('docs:restore-revision', input),
+    toggleTask: (input: ToggleDocTaskInput): Promise<ApiResponse<SaveVaultDocResult>> =>
+      command('docs:toggle-task', input),
+    rename: (input: RenameVaultDocInput): Promise<ApiResponse<WorkbenchDoc>> =>
+      command('docs:rename', input),
+    renameFolder: (input: RenameVaultFolderInput): Promise<ApiResponse<RenameVaultFolderResult>> =>
+      command('docs:rename-folder', input),
+    previewRemoval: (assetId: string): Promise<ApiResponse<RemovalPreview>> =>
+      command('docs:preview-removal', { assetId }),
+    trash: (assetId: string, mode: 'platform' | 'local', token?: string): Promise<ApiResponse<TrashVaultDocResult>> =>
+      command('docs:trash', { assetId, mode, token }),
+    restore: (assetId: string, choose = false): Promise<ApiResponse<boolean>> =>
+      command('docs:restore-removed', { assetId, choose }),
+    clearTrash: (ids: string[]): Promise<ApiResponse<boolean>> => command('docs:clear-trash', { ids }),
+    pasteImage: (input: SavePastedImageInput): Promise<ApiResponse<SavePastedImageResult>> =>
+      command('docs:paste-image', input),
   },
   dream: {
     digestSchedule: (): Promise<ApiResponse<DigestScheduleStatus>> => command('dream:digest-schedule'),

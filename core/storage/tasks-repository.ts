@@ -909,6 +909,78 @@ export class TaskRepository {
     return this.getTodoById(sub.parentId)!;
   }
 
+  reorderSubtasks(parentTaskId: string, orderedSubtaskIds: string[]): WorkbenchTodo {
+    this.owner.ensureOpen();
+    const existing = this.getTodoById(parentTaskId);
+    if (!existing) {
+      throw new StorageError('TODO_NOT_FOUND', `未找到待办: ${parentTaskId}`);
+    }
+    const effectiveParentId = existing.parentId || parentTaskId;
+    const parent = effectiveParentId === parentTaskId ? existing : this.getTodoById(effectiveParentId);
+    if (!parent) {
+      throw new StorageError('TODO_NOT_FOUND', `未找到父待办: ${effectiveParentId}`);
+    }
+    const currentSubs = parent.subtasks;
+    if (currentSubs.length <= 1) {
+      return parent;
+    }
+
+    const validMap = new Map(currentSubs.map((s) => [s.subtaskId, s]));
+    const seen = new Set<string>();
+    const finalOrder: string[] = [];
+    for (const rawId of orderedSubtaskIds) {
+      const id = String(rawId ?? '').trim();
+      if (!id || seen.has(id) || !validMap.has(id)) continue;
+      seen.add(id);
+      finalOrder.push(id);
+    }
+    for (const s of currentSubs) {
+      if (!seen.has(s.subtaskId)) {
+        seen.add(s.subtaskId);
+        finalOrder.push(s.subtaskId);
+      }
+    }
+
+    const orderChanged = finalOrder.some((id, idx) => id !== currentSubs[idx]?.subtaskId);
+    const strictlyIncreasing = currentSubs.every(
+      (s, idx) => idx === 0 || s.sortOrder > currentSubs[idx - 1].sortOrder,
+    );
+    if (!orderChanged && strictlyIncreasing) {
+      return parent;
+    }
+
+    const now = new Date().toISOString();
+    this.db.exec('SAVEPOINT task_change');
+    try {
+      const stmt = this.db.prepare(
+        'UPDATE todos SET sort_order = ?, updated_at = ? WHERE task_id = ? AND parent_id = ?',
+      );
+      for (let idx = 0; idx < finalOrder.length; idx += 1) {
+        const subId = finalOrder[idx];
+        const desiredOrder = (idx + 1) * 10;
+        if (validMap.get(subId)?.sortOrder !== desiredOrder) {
+          stmt.run(desiredOrder, now, subId, effectiveParentId);
+        }
+      }
+      this.owner.appendActivity({
+        actor: 'user',
+        action: 'reorder_subtasks',
+        targetId: effectiveParentId,
+        payload: { subtaskIds: finalOrder },
+      });
+      this.db.exec('RELEASE task_change');
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK TO task_change; RELEASE task_change');
+      } catch {
+        // Ignore rollback error.
+      }
+      throw err;
+    }
+
+    return this.getTodoById(effectiveParentId)!;
+  }
+
   attachTodoAsSubtask(
     parentTaskId: string,
     sourceTaskId: string,

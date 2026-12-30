@@ -10,8 +10,13 @@ export function useFavorites(
   workspace: Readonly<Ref<WorkspaceHealth | null>>,
   locale: Readonly<Ref<LocaleCode>>,
   notify: (message: string, opts?: { tone?: 'error' | 'info' }) => void,
+  removedIds: Readonly<Ref<Set<string>>>,
 ) {
   const state = ref<FavoriteSnapshot | null>(null);
+  const visible = computed(() => state.value && ({
+    ...state.value,
+    items: state.value.items.filter(item => item.kind !== 'document' || !removedIds.value.has(item.assetId)),
+  }));
   const saving = ref(false);
   const checkingIds = ref<string[]>([]);
   const error = ref('');
@@ -120,7 +125,7 @@ export function useFavorites(
   }
 
   async function toggleDocument(doc: WorkbenchDoc): Promise<void> {
-    const existing = state.value?.items.find(item => matchesFavoriteDoc(item, doc));
+    const existing = visible.value?.items.find(item => matchesFavoriteDoc(item, doc));
     if (await save(draft => {
       if (existing) {
         if (existing.archivedAt) delete draft.items.find(item => item.id === existing.id)?.archivedAt;
@@ -137,5 +142,5 @@ export function useFavorites(
     }
   }
 
-  return { state, canWrite, saving, isCheckingLink, error, refresh, save, saveLink, toggleDocument, checkLink };
+  return { state: visible, canWrite, saving, isCheckingLink, error, refresh, save, saveLink, toggleDocument, checkLink };
 }

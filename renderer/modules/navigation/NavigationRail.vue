@@ -123,6 +123,10 @@ const {
       </nav>
 
       <footer>
+        <button id="nav-trash" :aria-current="activePrimaryView === 'trash' ? 'page' : undefined" @click="switchPrimaryView('trash')">
+          <i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path :d="ICON_PATHS.trash" /></svg></i>
+          {{ locale === 'en-US' ? 'Trash' : '回收站' }}
+        </button>
         <button
           :ref="props.model.profileBtnRef"
           class="profile-btn"

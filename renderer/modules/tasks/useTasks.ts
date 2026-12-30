@@ -464,6 +464,57 @@ export function useTasks({
     });
   }
 
+  async function handleReorderSubtasks(taskId: string, orderedSubtaskIds: string[]): Promise<void> {
+    if (!window.oneark || !Array.isArray(orderedSubtaskIds) || orderedSubtaskIds.length < 2) return;
+    const plainIds = orderedSubtaskIds.map((id) => String(id));
+    const currentParent = snapshot.value?.todos.find((item) => item.taskId === taskId) ?? null;
+    const previousSubtasks = currentParent ? [...(currentParent.subtasks ?? [])] : null;
+
+    // Kick off IPC first so preload captures pre-mutation expectedVersion, then apply 0ms optimistic reorder
+    const reqPromise = window.oneark.workbench.reorderSubtasks(taskId, plainIds);
+
+    if (snapshot.value && currentParent && previousSubtasks && previousSubtasks.length > 1) {
+      const byId = new Map(previousSubtasks.map((s) => [s.subtaskId, s]));
+      const seen = new Set<string>();
+      const optimistic = [];
+      for (const id of plainIds) {
+        const hit = byId.get(id);
+        if (hit && !seen.has(id)) {
+          seen.add(id);
+          optimistic.push(hit);
+        }
+      }
+      for (const s of previousSubtasks) {
+        if (!seen.has(s.subtaskId)) {
+          seen.add(s.subtaskId);
+          optimistic.push(s);
+        }
+      }
+      const nextSubs = optimistic.map((s, idx) => ({ ...s, sortOrder: (idx + 1) * 10 }));
+      snapshot.value = {
+        ...snapshot.value,
+        todos: snapshot.value.todos.map((item) =>
+          item.taskId === taskId ? { ...item, subtasks: nextSubs } : item,
+        ),
+      };
+    }
+
+    const res = await reqPromise;
+    if (!res.isSuccess || !res.data) {
+      if (snapshot.value && previousSubtasks) {
+        snapshot.value = {
+          ...snapshot.value,
+          todos: snapshot.value.todos.map((item) =>
+            item.taskId === taskId ? { ...item, subtasks: previousSubtasks } : item,
+          ),
+        };
+      }
+      showNotice(res.errorMsg || 'Failed to reorder subtasks', { tone: 'error' });
+      return;
+    }
+    replaceTodoInSnapshot(res.data);
+  }
+
   async function handleAttachTodoAsSubtask(parentTaskId: string, sourceTaskId: string): Promise<void> {
     if (!window.oneark) return;
     const res = await window.oneark.workbench.attachTodoAsSubtask(parentTaskId, sourceTaskId);
@@ -534,6 +585,7 @@ export function useTasks({
     handleAddSubtask,
     handleToggleSubtask,
     handleDeleteSubtask,
+    handleReorderSubtasks,
     handleAttachTodoAsSubtask,
     handleToggleTodo,
   };

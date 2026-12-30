@@ -292,6 +292,10 @@ export class IndexDb {
     }
   }
 
+  deleteDocument(id: string): void {
+    this.applyChanges([id], []);
+  }
+
   private removeDocument(id: string): void {
     this.ensureOpen();
     this.db.prepare('DELETE FROM fts_trigram WHERE asset_id = ?').run(id);
@@ -306,6 +310,12 @@ export class IndexDb {
 
     this.db.exec('SAVEPOINT document_write');
     try {
+      const stale = this.db
+        .prepare('SELECT asset_id FROM docs_index WHERE rel_path = ? AND asset_id != ?')
+        .all(doc.relPath, doc.assetId) as Array<{ asset_id: string }>;
+      for (const row of stale) {
+        this.removeDocument(row.asset_id);
+      }
       const existed = Boolean(
         this.db.prepare('SELECT 1 FROM docs_index WHERE asset_id = ?').get(doc.assetId),
       );

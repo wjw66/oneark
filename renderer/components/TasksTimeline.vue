@@ -97,6 +97,7 @@ const emit = defineEmits<{
   promoteSubtask: [subtaskId: string];
   toggleSubtask: [subtaskId: string];
   deleteSubtask: [subtaskId: string];
+  reorderSubtasks: [taskId: string, orderedSubtaskIds: string[]];
 }>();
 
 const tr = (key: string, params?: Record<string, string | number>) => t(props.locale, key, params);
@@ -1355,6 +1356,7 @@ onUnmounted(() => {
           @select-task="(id) => openDrawer(id)"
           @toggle-subtask="(sId) => emit('toggleSubtask', sId)"
           @delete-subtask="(sId) => emit('deleteSubtask', sId)"
+          @reorder-subtasks="(id, ids) => emit('reorderSubtasks', id, ids)"
           @close="closeDrawer"
         />
       </aside>

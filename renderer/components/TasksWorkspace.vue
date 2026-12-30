@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import {findTask} from '../modules/tasks/selectors';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { findTask } from '../modules/tasks/selectors';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type {
   LocaleCode,
   NotificationStatusPayload,
@@ -8,10 +8,17 @@ import type {
   TodoDeferPreset,
   TodoPatch,
   TodoPriority,
+  TodoSubtask,
   WorkbenchTodo,
 } from '../../contracts';
 import { t } from '../i18n';
 import { ICON_PATHS } from '../icons';
+import {
+  type SubtaskDropTarget,
+  captureSubtaskTops,
+  hitTestSubtaskList,
+  playSubtaskFlipAnimation,
+} from '../modules/tasks/subtaskReorder';
 import CalendarPopover from './CalendarPopover.vue';
 import TasksTimeline from './TasksTimeline.vue';
 import TodoDetailEditor from './TodoDetailEditor.vue';
@@ -37,15 +44,14 @@ const emit = defineEmits<{
   toggle: [taskId: string];
   defer: [taskId: string, preset: TodoDeferPreset];
   delete: [taskId: string];
-  restore: [taskId: string];
-  purge: [taskId: string];
-  emptyTrash: [];
+  openTrash: [];
   addSubtask: [taskId: string, title: string];
   attachSubtask: [parentTaskId: string, sourceTaskId: string];
   createParent: [sourceTaskId: string, parentTitle: string];
   promoteSubtask: [subtaskId: string];
   toggleSubtask: [subtaskId: string];
   deleteSubtask: [subtaskId: string];
+  reorderSubtasks: [taskId: string, orderedSubtaskIds: string[]];
   openNewTaskModal: [];
   testNotification: [];
   openNotificationSettings: [];
@@ -149,7 +155,152 @@ function cleanupPointerDrag(): void {
 function onDragEscapeKey(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     cleanupPointerDrag();
+    cleanupInlineSubDrag();
   }
+}
+
+interface InlineSubDragSession {
+  parentTaskId: string;
+  subtaskId: string;
+  sub: TodoSubtask;
+  originLeft: number;
+  originTop: number;
+  originWidth: number;
+  originHeight: number;
+  startX: number;
+  startY: number;
+  curX: number;
+  curY: number;
+  active: boolean;
+}
+
+const inlineSubDrag = ref<InlineSubDragSession | null>(null);
+const inlineSubDropTarget = ref<SubtaskDropTarget | null>(null);
+
+const inlineSubFloatingStyle = computed(() => {
+  const sess = inlineSubDrag.value;
+  if (!sess) return undefined;
+  const dx = Math.max(-14, Math.min(14, (sess.curX - sess.startX) * 0.18));
+  const dy = sess.curY - sess.startY;
+  return {
+    left: `${sess.originLeft}px`,
+    top: `${sess.originTop}px`,
+    width: `${sess.originWidth}px`,
+    minHeight: `${sess.originHeight}px`,
+    transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(1.018)`,
+  };
+});
+
+function getInlineSubListEl(parentTaskId: string): HTMLElement | null {
+  return (
+    listStreamRef.value?.querySelector<HTMLElement>(
+      `.tasks-row-children[data-subtasks-parent="${CSS.escape(parentTaskId)}"]`,
+    ) ?? null
+  );
+}
+
+function cleanupInlineSubDrag(): void {
+  window.removeEventListener('pointermove', onInlineSubPointerMove);
+  window.removeEventListener('pointerup', onInlineSubPointerUp);
+  window.removeEventListener('pointercancel', onInlineSubPointerCancel);
+  window.removeEventListener('keydown', onDragEscapeKey);
+  document.body.classList.remove('is-list-dragging');
+  inlineSubDrag.value = null;
+  inlineSubDropTarget.value = null;
+}
+
+function onInlineSubPointerMove(event: PointerEvent): void {
+  const sess = inlineSubDrag.value;
+  if (!sess) return;
+  const dx = event.clientX - sess.startX;
+  const dy = event.clientY - sess.startY;
+  if (!sess.active) {
+    if (Math.hypot(dx, dy) < 4) return;
+    sess.active = true;
+    suppressNextRowClick = true;
+    document.body.classList.add('is-list-dragging');
+  }
+  sess.curX = event.clientX;
+  sess.curY = event.clientY;
+  const probeY =
+    sess.originHeight > 0 ? sess.originTop + sess.originHeight / 2 + dy : event.clientY;
+  const parent = props.todos.find((item) => item.taskId === sess.parentTaskId);
+  const currentIds = (parent?.subtasks ?? []).map((s) => s.subtaskId);
+  inlineSubDropTarget.value = hitTestSubtaskList(
+    getInlineSubListEl(sess.parentTaskId),
+    '.tasks-sub-item[data-subtask-id]',
+    sess.parentTaskId,
+    currentIds,
+    sess.subtaskId,
+    event.clientX,
+    probeY,
+  );
+}
+
+function onInlineSubPointerUp(): void {
+  const sess = inlineSubDrag.value;
+  const drop = inlineSubDropTarget.value;
+  const wasActive = Boolean(sess?.active);
+  let prevTops: Map<string, number> | null = null;
+  const parentId = sess?.parentTaskId ?? '';
+  if (wasActive && sess && drop && drop.orderedIds.length > 1) {
+    prevTops = captureSubtaskTops(getInlineSubListEl(parentId), '.tasks-sub-item[data-subtask-id]');
+    if (sess.originHeight > 0) {
+      prevTops.set(sess.subtaskId, sess.originTop + (sess.curY - sess.startY));
+    }
+  }
+  cleanupInlineSubDrag();
+  if (wasActive) {
+    window.setTimeout(() => {
+      suppressNextRowClick = false;
+    }, 80);
+    if (drop && drop.orderedIds.length > 1) {
+      emit('reorderSubtasks', drop.parentTaskId, drop.orderedIds);
+      if (prevTops && parentId) {
+        const snapshotTops = prevTops;
+        void nextTick(() => {
+          playSubtaskFlipAnimation(
+            getInlineSubListEl(parentId),
+            '.tasks-sub-item[data-subtask-id]',
+            snapshotTops,
+          );
+        });
+      }
+    }
+  }
+}
+
+function onInlineSubPointerCancel(): void {
+  cleanupInlineSubDrag();
+  suppressNextRowClick = false;
+}
+
+function onInlineSubPointerDown(event: PointerEvent, parent: WorkbenchTodo, sub: TodoSubtask): void {
+  if (event.button !== 0 || parent.status === 'cancelled' || parent.subtasks.length < 2) return;
+  const targetEl = event.target as HTMLElement | null;
+  if (targetEl?.closest('.check')) return;
+  const rowEl = (event.currentTarget as HTMLElement | null) ?? targetEl?.closest<HTMLElement>('.tasks-sub-item');
+  const rect = rowEl?.getBoundingClientRect();
+  cleanupPointerDrag();
+  cleanupInlineSubDrag();
+  inlineSubDrag.value = {
+    parentTaskId: parent.taskId,
+    subtaskId: sub.subtaskId,
+    sub,
+    originLeft: rect?.left ?? event.clientX - 20,
+    originTop: rect?.top ?? event.clientY - 15,
+    originWidth: rect && rect.width > 0 ? rect.width : 320,
+    originHeight: rect && rect.height > 0 ? rect.height : 32,
+    startX: event.clientX,
+    startY: event.clientY,
+    curX: event.clientX,
+    curY: event.clientY,
+    active: false,
+  };
+  window.addEventListener('pointermove', onInlineSubPointerMove);
+  window.addEventListener('pointerup', onInlineSubPointerUp);
+  window.addEventListener('pointercancel', onInlineSubPointerCancel);
+  window.addEventListener('keydown', onDragEscapeKey);
 }
 
 function onWindowPointerMove(event: PointerEvent): void {
@@ -213,15 +364,6 @@ function onRowPointerDown(event: PointerEvent, todo: WorkbenchTodo): void {
   window.addEventListener('pointerup', onWindowPointerUp);
   window.addEventListener('pointercancel', onWindowPointerCancel);
   window.addEventListener('keydown', onDragEscapeKey);
-}
-
-function formatDeletedAt(iso?: string): string {
-  if (!iso) return '';
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return '';
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 // 勾选完成/重开时的平滑淡出过渡态
@@ -447,11 +589,11 @@ watch(
     if (!target) return;
     if (target.status === 'cancelled' && activeTab.value !== 'cancelled') {
       activeTab.value = 'cancelled';
-    } else if (target.status === 'done' && (activeTab.value === 'active' || activeTab.value === 'trash')) {
+    } else if (target.status === 'done' && (activeTab.value === 'active')) {
       activeTab.value = 'all';
     } else if (
       target.status === 'active' &&
-      (activeTab.value === 'done' || activeTab.value === 'cancelled' || activeTab.value === 'trash')
+      (activeTab.value === 'done' || activeTab.value === 'cancelled')
     ) {
       activeTab.value = 'all';
     }
@@ -581,6 +723,7 @@ onMounted(() => {
 onUnmounted(() => {
   for (const id of animTimers) clearTimeout(id);
   cleanupPointerDrag();
+  cleanupInlineSubDrag();
   window.removeEventListener('click', onWindowClick);
 });
 </script>
@@ -676,7 +819,7 @@ onUnmounted(() => {
           role="tab"
           :class="{ active: activeTab === tb.code }"
           :aria-selected="activeTab === tb.code"
-          @click="activeTab = tb.code"
+          @click="tb.code === 'trash' ? emit('openTrash') : activeTab = tb.code"
         >
           {{ tb.label }}<span v-if="tb.count" class="tab-count">{{ tb.count }}</span>
         </button>
@@ -738,62 +881,9 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 视图零：回收站（软删除可恢复，支持单项恢复 / 彻底删除 / 清空） -->
-    <section v-if="activeTab === 'trash'" class="card tasks-trash-card">
-      <div class="tasks-trash-head">
-        <div>
-          <h3>{{ tr('todos.trashTitle') }}</h3>
-          <small>{{ tr('todos.trashHint') }}</small>
-        </div>
-        <button
-          v-if="deletedTodos.length"
-          type="button"
-          class="btn danger-soft"
-          @click="emit('emptyTrash')"
-        >
-          {{ tr('todos.trashEmptyBtn') }}
-        </button>
-      </div>
-
-      <div v-if="deletedTodos.length" class="tasks-trash-list">
-        <div v-for="item in deletedTodos" :key="item.taskId" class="tasks-trash-row">
-          <div class="tasks-trash-main">
-            <div class="tasks-trash-title-line">
-              <b>{{ item.title }}</b>
-              <span v-if="item.parentTitle" class="tasks-trash-parent-badge">
-                {{ tr('todos.trashFromParent', { parent: item.parentTitle }) }}
-              </span>
-              <span v-if="item.subtasks.length" class="tasks-trash-sub-badge">
-                {{ tr('todos.trashSubCount', { n: item.subtasks.length }) }}
-              </span>
-              <span v-if="item.projectName" class="tasks-row-proj">{{ item.projectName }}</span>
-            </div>
-            <div v-if="item.subtasks.length" class="tasks-trash-sub-preview">
-              {{ item.subtasks.slice(0, 3).map((s) => s.title).join(' · ') }}
-              <template v-if="item.subtasks.length > 3">
-                {{ tr('todos.trashSubMore', { n: item.subtasks.length - 3 }) }}
-              </template>
-            </div>
-            <small class="tasks-trash-meta">
-              {{ tr('todos.trashDeletedAt', { time: formatDeletedAt(item.deletedAt) }) }}
-            </small>
-          </div>
-          <div class="tasks-trash-actions">
-            <button type="button" class="btn primary" @click="emit('restore', item.taskId)">
-              {{ tr('todos.restoreBtn') }}
-            </button>
-            <button type="button" class="link danger-link" @click="emit('purge', item.taskId)">
-              {{ tr('todos.purgeBtn') }}
-            </button>
-          </div>
-        </div>
-      </div>
-      <p v-else class="empty">{{ tr('todos.trashEmptyState') }}</p>
-    </section>
-
     <!-- 视图一：轻量甘特时间轴视图 -->
     <TasksTimeline
-      v-else-if="viewMode === 'timeline'"
+      v-if="viewMode === 'timeline'"
       :todos="filteredTodos"
       :all-todos="todos"
       :all-tags="allTags"
@@ -813,6 +903,7 @@ onUnmounted(() => {
       @promote-subtask="(sId) => emit('promoteSubtask', sId)"
       @toggle-subtask="(sId) => emit('toggleSubtask', sId)"
       @delete-subtask="(sId) => emit('deleteSubtask', sId)"
+      @reorder-subtasks="(id, ids) => emit('reorderSubtasks', id, ids)"
     />
 
     <!-- 视图二：极简清单主从工作区 -->
@@ -982,16 +1073,44 @@ onUnmounted(() => {
               <div
                 v-if="todo.subtasks.length && isSubtasksExpanded(todo.taskId)"
                 class="tasks-row-children"
+                :class="{ 'is-sorting': inlineSubDrag?.active && inlineSubDrag.parentTaskId === todo.taskId }"
+                :data-subtasks-parent="todo.taskId"
               >
                 <div
                   v-for="sub in todo.subtasks"
                   :key="sub.subtaskId"
                   class="tasks-sub-item"
+                  :data-subtask-id="sub.subtaskId"
                   :class="{
                     done: sub.done,
                     selected: selectedTask?.taskId === sub.subtaskId,
+                    dragging: inlineSubDrag?.active && inlineSubDrag.subtaskId === sub.subtaskId,
+                    'drop-before':
+                      inlineSubDropTarget?.parentTaskId === todo.taskId &&
+                      inlineSubDropTarget?.targetSubtaskId === sub.subtaskId &&
+                      inlineSubDropTarget.position === 'before',
+                    'drop-after':
+                      inlineSubDropTarget?.parentTaskId === todo.taskId &&
+                      inlineSubDropTarget?.targetSubtaskId === sub.subtaskId &&
+                      inlineSubDropTarget.position === 'after',
                   }"
+                  @pointerdown.stop="onInlineSubPointerDown($event, todo, sub)"
                 >
+                  <span
+                    v-if="
+                      inlineSubDropTarget?.parentTaskId === todo.taskId &&
+                      inlineSubDropTarget?.targetSubtaskId === sub.subtaskId
+                    "
+                    class="subtask-drop-line"
+                    :class="inlineSubDropTarget.position === 'before' ? 'is-before' : 'is-after'"
+                    aria-hidden="true"
+                  ></span>
+                  <span
+                    v-if="todo.subtasks.length > 1 && todo.status !== 'cancelled'"
+                    class="subtask-drag-grip"
+                    :title="tr('todos.dragReorderSubtaskHint')"
+                    aria-hidden="true"
+                  >⋮⋮</span>
                   <button
                     type="button"
                     role="checkbox"
@@ -1072,12 +1191,13 @@ onUnmounted(() => {
           @select-task="(id) => selectRow(id)"
           @toggle-subtask="(sId) => emit('toggleSubtask', sId)"
           @delete-subtask="(sId) => emit('deleteSubtask', sId)"
+          @reorder-subtasks="(id, ids) => emit('reorderSubtasks', id, ids)"
           @close="mobileDetailOpen = false"
         />
         <p v-else class="empty">{{ tr('todos.selectPrompt') }}</p>
       </section>
     </div>
-    <!-- 拖拽挂靠浮动随行幽灵卡片 -->
+    <!-- 拖拽挂靠 / 子任务拖拽排序浮动随行幽灵卡片 -->
     <Teleport to="body">
       <div
         v-if="pointerDrag?.active"
@@ -1093,6 +1213,41 @@ onUnmounted(() => {
           <template v-else>
             {{ locale === 'en-US' ? 'Drop onto a task to nest' : '拖到目标待办上松手' }}
           </template>
+        </span>
+      </div>
+      <div
+        v-else-if="inlineSubDrag?.active"
+        class="subtask-floating-card"
+        :class="{ done: inlineSubDrag.sub.done }"
+        :style="inlineSubFloatingStyle"
+        aria-hidden="true"
+      >
+        <span class="subtask-drag-grip">⋮⋮</span>
+        <span class="check small" :class="{ checked: inlineSubDrag.sub.done }">
+          <i v-if="inlineSubDrag.sub.done">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path :d="ICON_PATHS.check" /></svg>
+          </i>
+        </span>
+        <span class="subtask-floating-body">
+          <span class="subtask-title">{{ inlineSubDrag.sub.title }}</span>
+          <span
+            v-if="
+              inlineSubDrag.sub.dueDate ||
+              inlineSubDrag.sub.tags?.length ||
+              inlineSubDrag.sub.description ||
+              (inlineSubDrag.sub.priority && inlineSubDrag.sub.priority !== 'P2')
+            "
+            class="tasks-sub-item-meta"
+          >
+            <span v-if="inlineSubDrag.sub.dueDate">{{ formatShortDate(inlineSubDrag.sub.dueDate) }}</span>
+            <span v-for="tg in (inlineSubDrag.sub.tags ?? []).slice(0, 2)" :key="tg" class="tasks-row-tag">#{{ tg }}</span>
+            <span v-if="inlineSubDrag.sub.description" class="tasks-sub-note-dot">≡</span>
+            <span
+              v-if="inlineSubDrag.sub.priority && inlineSubDrag.sub.priority !== 'P2'"
+              class="prio-badge prio-compact"
+              :class="`prio-${inlineSubDrag.sub.priority.toLowerCase()}`"
+            >{{ inlineSubDrag.sub.priority }}</span>
+          </span>
         </span>
       </div>
     </Teleport>

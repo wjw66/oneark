@@ -71,14 +71,16 @@ function buildReleaseNotes(tag) {
     '',
     `### ✨ 本次更新要点（${tag}）`,
     '',
-    '1. **Windows 冷/热启动全链路提速**：发布包将 Electron 主进程（`main.bundle.cjs`）与后台扫描线程（`scan-worker.js`）分别打包为单文件 CJS，彻底消除冷启动加载 150+ 零散 `.js` 触发的 NTFS 寻址与 Windows Defender 逐文件扫描耗时；出厂 UI 预置 `.factory-stamp.json` 并引入 `slotStatKey` 元数据指纹，热启动跳过 ~400 次 UI 静态资源同步读盘；主窗口创建与初始知识库挂载改为并行流水线（窗口秒开、IPC 自动衔接等待挂载完成），同时关闭首屏懒加载图表预拉取（`modulePreload: false`），避免启动期预加载 5 MB 图表分包。',
-    '2. **修复 Windows 托盘图标不可见，并新增「关闭窗口时」三态设置与关闭选择弹窗**：将此前 Electron 无法解码导致 `0×0` 空图的 SVG DataURL 替换为纯 Node 原生生成的 RGBA PNG 位图（Windows 任务栏/窗口 `64×64` + 系统托盘 `32×32` 翡翠绿帆船图标，支持双击托盘唤起与首次驻留气泡提示；macOS `36×36` Retina 模板图标）；在「设置 → 通用 → 偏好设置」新增 **关闭窗口时** 下拉选项（`每次询问（弹窗选择）` / `最小化到系统托盘` / `直接退出程序`），Windows 默认（含旧配置平滑迁移）点击右上角 `×` 时弹出关闭方式选择框并支持勾选「记住我的选择」。',
-    '3. **继承 v0.4.2 全仓性能与跨端加固基线**：随手记零阻塞极速保存、2K/4K 大屏自适应阅读版心、内置网页标签单宿主与 LRU 上限、超 100 MB 大库 Git 状态导出自动瘦身、全仓 `BEGIN IMMEDIATE` 事务锁及 HTTP `Range` 媒体流式预览。',
+    '1. **随手记和文档支持删除**。通过更多菜单或右键选择删除，默认仅从 OneArk 移除，五秒内可撤销。选择同时删除本地文件时，库内原件移入系统废纸篓或回收站。拖入的附件只处理库内副本。',
+    '2. **统一回收站**。按文档、随手记和待办筛选，支持恢复和分类清理。清空文档记录不会删除本地文件。已排除的文件可在设置中的「数据与恢复」重新收录。',
+    '3. **跨设备交接**。业务快照保留移除状态，不在另一台设备重放删除操作。已移入系统废纸篓的原件需先在系统还原，再回到 OneArk 恢复。建议各设备同步升级，操作前备份知识库。',
+    '4. **阅读与待办**。优化大屏阅读宽度和子待办拖拽排序。',
     '',
     '### 🔐 首次启动提示',
     '',
-    '- **macOS**：若首次打开提示“无法验证开发者”，可在终端执行 `xattr -cr /Applications/OneArk.app`（使用 `AgentKit.zip` 内的一键安装脚本会自动清理）。',
-    '- **Windows**：解压后双击 `OneArk.exe`（或 `AgentKit.zip` 内的 `一键安装到本机.cmd`）；如遇 SmartScreen 提示，点击「更多信息 → 仍要运行」。',
+    '- **macOS** 打开 DMG，将 OneArk 拖入「应用程序」。',
+    '- **Windows** 完整解压 ZIP 后打开 OneArk.exe。',
+    '- 本版未使用商业代码签名证书。遇到系统安全提示时，请先核实下载来源和文件校验值。',
     '',
     '完整 SHA-256 校验码见下方附件 `SHA256SUMS.txt`。',
     '',
@@ -200,11 +202,13 @@ function main() {
     git('init', '-b', `release-upload/${tag}`);
     git('config', 'user.name', 'OneArk Release Bot');
     git('config', 'user.email', 'noreply@github.com');
-    git('add', '.');
+    git('add', '--', '.github/workflows/release-upload.yml', 'payload/SHA256SUMS.txt',
+      'payload/RELEASE_NOTES.md', 'payload/manifest.json',
+      ...files.flatMap(file => file.parts.map(part => 'payload/chunks/' + part)));
     git('commit', '-q', '-m', `chore(release): upload precompiled ${tag} macOS & Windows packages`);
 
     console.log(`[release:push] Pushing precompiled packages to ${remoteUrl} (release-upload/${tag})...`);
-    git('push', '--force', remoteUrl, `HEAD:refs/heads/release-upload/${tag}`);
+    git('push', remoteUrl, `HEAD:refs/heads/release-upload/${tag}`);
     console.log(`[release:push] Done! GitHub Actions (ubuntu-latest) is now publishing Release ${tag}.`);
   } finally {
     fs.rmSync(stageRoot, { recursive: true, force: true });

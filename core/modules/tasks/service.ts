@@ -15,6 +15,7 @@ export const taskOperations = [
   'add-subtask',
   'toggle-subtask',
   'delete-subtask',
+  'reorder-subtasks',
   'attach-todo-as-subtask',
   'create-parent',
 ] as const;
@@ -24,6 +25,7 @@ interface TaskInput extends Partial<TodoCreateInput> {
   subtaskId?: string;
   sourceTaskId?: string;
   parentTaskId?: string;
+  orderedSubtaskIds?: string[];
   patch?: TodoPatch;
   keepSubtasks?: boolean;
   preset?: '15m' | '1h' | 'tomorrow' | 'next_week';
@@ -69,6 +71,14 @@ export function executeTask(db: DataDb, ctx: CommandContext, op: TaskOperation, 
         return db.toggleSubtask(id);
       case 'delete-subtask':
         return db.deleteSubtask(id);
+      case 'reorder-subtasks':
+        if (!Array.isArray(input.orderedSubtaskIds)) {
+          throw new StorageError('INVALID_PATCH', '子任务排序列表无效');
+        }
+        return db.reorderSubtasks(
+          id,
+          input.orderedSubtaskIds.map((subId) => String(subId)),
+        );
       case 'attach-todo-as-subtask':
         return db.attachTodoAsSubtask(String(input.parentTaskId ?? ''), id);
       case 'create-parent': {

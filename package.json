@@ -1,6 +1,6 @@
 {
   "name": "oneark",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "OneArk · 不可变桌面薄壳与可演进个人资产成长工作台",
   "main": "dist/desktop/main.js",
   "private": true,
@@ -39,6 +39,14 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/highlight": "^1.2.5",
     "highlight.js": "^11.12.0",
     "marked": "^18.4.1",
     "mermaid": "^12.4.1",

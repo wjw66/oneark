@@ -1,14 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type {
   LocaleCode,
   TodoDeferPreset,
   TodoPatch,
   TodoPriority,
+  TodoSubtask,
   WorkbenchTodo,
 } from '../../contracts';
 import { t } from '../i18n';
 import { ICON_PATHS } from '../icons';
+import {
+  type SubtaskDropTarget,
+  captureSubtaskTops,
+  hitTestSubtaskList,
+  playSubtaskFlipAnimation,
+} from '../modules/tasks/subtaskReorder';
 import CalendarPopover from './CalendarPopover.vue';
 
 type EditorPopover = 'priority' | 'schedule' | 'project' | 'parent' | 'reminder' | 'defer' | null;
@@ -37,6 +44,7 @@ const emit = defineEmits<{
   selectTask: [taskId: string];
   toggleSubtask: [subtaskId: string];
   deleteSubtask: [subtaskId: string];
+  reorderSubtasks: [taskId: string, orderedSubtaskIds: string[]];
   close: [];
 }>();
 
@@ -339,14 +347,154 @@ function attachExistingTodo(sourceTaskId: string): void {
   subtaskInputFocused.value = false;
 }
 
+interface SubtaskDragSession {
+  subtaskId: string;
+  sub: TodoSubtask;
+  originLeft: number;
+  originTop: number;
+  originWidth: number;
+  originHeight: number;
+  startX: number;
+  startY: number;
+  curX: number;
+  curY: number;
+  active: boolean;
+}
+
+const subtasksListRef = ref<HTMLElement | null>(null);
+const subDrag = ref<SubtaskDragSession | null>(null);
+const subDropTarget = ref<SubtaskDropTarget | null>(null);
+let suppressNextSubtaskClick = false;
+
+const subFloatingStyle = computed(() => {
+  const sess = subDrag.value;
+  if (!sess) return undefined;
+  const dx = Math.max(-14, Math.min(14, (sess.curX - sess.startX) * 0.18));
+  const dy = sess.curY - sess.startY;
+  return {
+    left: `${sess.originLeft}px`,
+    top: `${sess.originTop}px`,
+    width: `${sess.originWidth}px`,
+    minHeight: `${sess.originHeight}px`,
+    transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(1.018)`,
+  };
+});
+
+function cleanupSubtaskDrag(): void {
+  window.removeEventListener('pointermove', onSubtaskPointerMove);
+  window.removeEventListener('pointerup', onSubtaskPointerUp);
+  window.removeEventListener('pointercancel', onSubtaskPointerCancel);
+  document.body.classList.remove('is-list-dragging');
+  subDrag.value = null;
+  subDropTarget.value = null;
+}
+
+function onSubtaskPointerMove(event: PointerEvent): void {
+  const sess = subDrag.value;
+  if (!sess) return;
+  const dx = event.clientX - sess.startX;
+  const dy = event.clientY - sess.startY;
+  if (!sess.active) {
+    if (Math.hypot(dx, dy) < 4) return;
+    sess.active = true;
+    suppressNextSubtaskClick = true;
+    document.body.classList.add('is-list-dragging');
+  }
+  sess.curX = event.clientX;
+  sess.curY = event.clientY;
+  const probeY =
+    sess.originHeight > 0 ? sess.originTop + sess.originHeight / 2 + dy : event.clientY;
+  const currentIds = (props.task.subtasks ?? []).map((s) => s.subtaskId);
+  subDropTarget.value = hitTestSubtaskList(
+    subtasksListRef.value,
+    '.subtask-row[data-subtask-id]',
+    props.task.taskId,
+    currentIds,
+    sess.subtaskId,
+    event.clientX,
+    probeY,
+  );
+}
+
+function onSubtaskPointerUp(): void {
+  const sess = subDrag.value;
+  const drop = subDropTarget.value;
+  const wasActive = Boolean(sess?.active);
+  const listEl = subtasksListRef.value;
+  let prevTops: Map<string, number> | null = null;
+  if (wasActive && sess && drop && drop.orderedIds.length > 1) {
+    prevTops = captureSubtaskTops(listEl, '.subtask-row[data-subtask-id]');
+    if (sess.originHeight > 0) {
+      prevTops.set(sess.subtaskId, sess.originTop + (sess.curY - sess.startY));
+    }
+  }
+  cleanupSubtaskDrag();
+  if (wasActive) {
+    window.setTimeout(() => {
+      suppressNextSubtaskClick = false;
+    }, 80);
+    if (drop && drop.orderedIds.length > 1) {
+      emit('reorderSubtasks', drop.parentTaskId, drop.orderedIds);
+      if (prevTops) {
+        const snapshotTops = prevTops;
+        void nextTick(() => {
+          playSubtaskFlipAnimation(subtasksListRef.value, '.subtask-row[data-subtask-id]', snapshotTops);
+        });
+      }
+    }
+  }
+}
+
+function onSubtaskPointerCancel(): void {
+  cleanupSubtaskDrag();
+  suppressNextSubtaskClick = false;
+}
+
+function onSubtaskPointerDown(event: PointerEvent, sub: TodoSubtask): void {
+  if (event.button !== 0 || (props.task.subtasks?.length ?? 0) < 2) return;
+  const targetEl = event.target as HTMLElement | null;
+  if (targetEl?.closest('.check, .subtask-promote, .subtask-del')) return;
+  const rowEl = (event.currentTarget as HTMLElement | null) ?? targetEl?.closest<HTMLElement>('.subtask-row');
+  const rect = rowEl?.getBoundingClientRect();
+  cleanupSubtaskDrag();
+  subDrag.value = {
+    subtaskId: sub.subtaskId,
+    sub,
+    originLeft: rect?.left ?? event.clientX - 20,
+    originTop: rect?.top ?? event.clientY - 16,
+    originWidth: rect && rect.width > 0 ? rect.width : 280,
+    originHeight: rect && rect.height > 0 ? rect.height : 34,
+    startX: event.clientX,
+    startY: event.clientY,
+    curX: event.clientX,
+    curY: event.clientY,
+    active: false,
+  };
+  window.addEventListener('pointermove', onSubtaskPointerMove);
+  window.addEventListener('pointerup', onSubtaskPointerUp);
+  window.addEventListener('pointercancel', onSubtaskPointerCancel);
+}
+
+function onSubtaskTitleClick(subtaskId: string): void {
+  if (suppressNextSubtaskClick) return;
+  emit('selectTask', subtaskId);
+}
+
 function onWindowClick(): void {
   if (openPop.value) openPop.value = null;
 }
 
 function onWindowKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && openPop.value) {
-    e.stopPropagation();
-    openPop.value = null;
+  if (e.key === 'Escape') {
+    if (subDrag.value) {
+      e.stopPropagation();
+      cleanupSubtaskDrag();
+      return;
+    }
+    if (openPop.value) {
+      e.stopPropagation();
+      openPop.value = null;
+    }
   }
 }
 
@@ -356,6 +504,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  cleanupSubtaskDrag();
   window.removeEventListener('click', onWindowClick);
   window.removeEventListener('keydown', onWindowKeydown);
 });
@@ -740,13 +889,39 @@ onUnmounted(() => {
         <span>{{ tr('todos.subtasksLabel') }}</span>
         <small v-if="subtaskStats.total">{{ subtaskStats.done }}/{{ subtaskStats.total }}</small>
       </div>
-      <div v-if="task.subtasks.length" class="subtasks-list">
+      <div
+        v-if="task.subtasks.length"
+        ref="subtasksListRef"
+        class="subtasks-list"
+        :class="{ 'is-sorting': Boolean(subDrag?.active) }"
+      >
         <div
           v-for="sub in task.subtasks"
           :key="sub.subtaskId"
           class="subtask-row"
-          :class="{ done: sub.done }"
+          :data-subtask-id="sub.subtaskId"
+          :class="{
+            done: sub.done,
+            dragging: subDrag?.active && subDrag.subtaskId === sub.subtaskId,
+            'drop-before':
+              subDropTarget?.targetSubtaskId === sub.subtaskId && subDropTarget.position === 'before',
+            'drop-after':
+              subDropTarget?.targetSubtaskId === sub.subtaskId && subDropTarget.position === 'after',
+          }"
+          @pointerdown="onSubtaskPointerDown($event, sub)"
         >
+          <span
+            v-if="subDropTarget?.targetSubtaskId === sub.subtaskId"
+            class="subtask-drop-line"
+            :class="subDropTarget.position === 'before' ? 'is-before' : 'is-after'"
+            aria-hidden="true"
+          ></span>
+          <span
+            v-if="task.subtasks.length > 1"
+            class="subtask-drag-grip"
+            :title="tr('todos.dragReorderSubtaskHint')"
+            aria-hidden="true"
+          >⋮⋮</span>
           <button
             type="button"
             role="checkbox"
@@ -762,7 +937,7 @@ onUnmounted(() => {
             type="button"
             class="subtask-title-btn"
             :title="tr('todos.clickSubtaskToEdit')"
-            @click="emit('selectTask', sub.subtaskId)"
+            @click="onSubtaskTitleClick(sub.subtaskId)"
           >
             <span class="subtask-title">{{ sub.title }}</span>
             <span v-if="sub.description || sub.tags?.length || sub.dueDate" class="subtask-inline-meta">
@@ -827,5 +1002,30 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="subDrag?.active"
+        class="subtask-floating-card"
+        :class="{ done: subDrag.sub.done }"
+        :style="subFloatingStyle"
+        aria-hidden="true"
+      >
+        <span class="subtask-drag-grip">⋮⋮</span>
+        <span class="check small" :class="{ checked: subDrag.sub.done }">
+          <i v-if="subDrag.sub.done">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path :d="ICON_PATHS.check" /></svg>
+          </i>
+        </span>
+        <span class="subtask-floating-body">
+          <span class="subtask-title">{{ subDrag.sub.title }}</span>
+          <span v-if="subDrag.sub.description || subDrag.sub.tags?.length || subDrag.sub.dueDate" class="subtask-inline-meta">
+            <em v-if="subDrag.sub.dueDate" class="subtask-meta-chip">{{ formatShortDate(subDrag.sub.dueDate) }}</em>
+            <em v-for="tg in (subDrag.sub.tags ?? []).slice(0, 2)" :key="tg" class="subtask-meta-tag">#{{ tg }}</em>
+            <em v-if="subDrag.sub.description" class="subtask-meta-note">≡</em>
+          </span>
+        </span>
+      </div>
+    </Teleport>
   </div>
 </template>

@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { useTrash } from '../modules/trash/useTrash';
 import FavoriteButton from '../modules/favorites/FavoriteButton.vue';
 import type { useFavorites } from '../modules/favorites/useFavorites';
+import ReadingOutline from '../modules/reader/ReadingOutline.vue';
 import ReadingTools from '../modules/reader/ReadingTools.vue';
 import ReaderTabBar from '../modules/reader/ReaderTabBar.vue';
 import WebTabPane from '../modules/reader/WebTabPane.vue';
@@ -86,6 +88,93 @@ const listLimit = ref(50);
 
 const inlineReaderBodyRef = ref<HTMLElement | null>(null);
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Obsidian-grade resizable directory tree & collapsible right-docked inline Outline
+const TREE_WIDTH_KEY = 'oneark.files.treeWidth';
+const DEFAULT_TREE_WIDTH = 248;
+const MIN_TREE_WIDTH = 196;
+const MAX_TREE_WIDTH = 460;
+
+function restoreTreeWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(TREE_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= MIN_TREE_WIDTH && raw <= MAX_TREE_WIDTH) {
+      return Math.round(raw);
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+  return DEFAULT_TREE_WIDTH;
+}
+
+const treeWidthPx = ref<number>(restoreTreeWidth());
+const treeResizing = ref(false);
+let treeResizeStartX = 0;
+let treeResizeStartW = DEFAULT_TREE_WIDTH;
+
+function persistTreeWidth(px: number): void {
+  try {
+    localStorage.setItem(TREE_WIDTH_KEY, String(px));
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
+function onTreeResizerMove(event: PointerEvent): void {
+  if (!treeResizing.value) return;
+  const next = Math.round(
+    Math.max(MIN_TREE_WIDTH, Math.min(MAX_TREE_WIDTH, treeResizeStartW + (event.clientX - treeResizeStartX))),
+  );
+  treeWidthPx.value = next;
+}
+
+function stopTreeResize(): void {
+  if (!treeResizing.value) return;
+  treeResizing.value = false;
+  document.body.classList.remove('is-tree-resizing');
+  window.removeEventListener('pointermove', onTreeResizerMove);
+  window.removeEventListener('pointerup', stopTreeResize);
+  window.removeEventListener('pointercancel', stopTreeResize);
+  persistTreeWidth(treeWidthPx.value);
+}
+
+function onTreeResizerDown(event: PointerEvent): void {
+  if (event.button !== 0 || treeCollapsed.value) return;
+  event.preventDefault();
+  treeResizing.value = true;
+  treeResizeStartX = event.clientX;
+  treeResizeStartW = treeWidthPx.value;
+  document.body.classList.add('is-tree-resizing');
+  window.addEventListener('pointermove', onTreeResizerMove);
+  window.addEventListener('pointerup', stopTreeResize);
+  window.addEventListener('pointercancel', stopTreeResize);
+}
+
+function resetTreeWidth(): void {
+  treeWidthPx.value = DEFAULT_TREE_WIDTH;
+  persistTreeWidth(DEFAULT_TREE_WIDTH);
+}
+
+const INLINE_TOC_KEY = 'oneark.files.tocOpen';
+const inlineTocOpen = ref<boolean>(
+  (() => {
+    try {
+      return localStorage.getItem(INLINE_TOC_KEY) === '1';
+    } catch {
+      return false;
+    }
+  })(),
+);
+const inlineOutlineExpanded = ref<string[]>([]);
+
+function toggleInlineToc(): void {
+  inlineTocOpen.value = !inlineTocOpen.value;
+  try {
+    localStorage.setItem(INLINE_TOC_KEY, inlineTocOpen.value ? '1' : '0');
+  } catch {
+    // Ignore storage write errors.
+  }
+}
 
 function matchesContentGroup(typeCode: FileTypeCode, group: ContentGroup): boolean {
   if (group === 'all') return true;
@@ -186,10 +275,15 @@ watch([searchQuery, searchScope, selectedFolderPath, showArchived], () => {
   }, 160);
 });
 
+const liveIds = computed(() => new Set(props.docs.map(doc => doc.assetId)));
+watch(liveIds, ids => {
+  if (selectedDocId.value && !ids.has(selectedDocId.value)) applyTabToInlineView(props.readerTabs?.activeTab.value ?? null);
+});
+
 const filteredSearchHits = computed<SearchDocHit[]>(() =>
   searchHits.value.filter(
     (h) =>
-      matchesReadFilter(h.doc, readFilter.value) &&
+      liveIds.value.has(h.doc.assetId) && matchesReadFilter(h.doc, readFilter.value) &&
       matchesContentGroup(h.doc.fileTypeCode, contentGroup.value) &&
       matchesTimeWindow(h.doc, timeWindow.value),
   ),
@@ -633,7 +727,17 @@ const iframeLoading = ref(false);
 const readingInset = () => readerHeaderHidden.value ? 28 : chromeHeight.value + 24;
 const headingInset = () => manualChromeHidden.value ? 28 : chromeHeight.value + 24;
 const { progress: inlineProgress, active: inlineHeading } = useReadingProgress(inlineReaderBodyRef, renderedMarkdownHtml, headingInset);
-keepReadingPosition(inlineReaderBodyRef, readingInset);
+keepReadingPosition(inlineReaderBodyRef, readingInset, inlineTocOpen);
+const inlineHeadings = computed(() => parsedMarkdown.value?.headings ?? []);
+const showInlineToc = computed(
+  () => Boolean(activeDoc.value && isMarkdownDoc.value && inlineTocOpen.value && inlineHeadings.value.length >= 2),
+);
+watch(
+  () => activeDoc.value?.assetId,
+  () => {
+    inlineOutlineExpanded.value = [];
+  },
+);
 
 function openFullReader() {
   if (activeDoc.value) {
@@ -902,6 +1006,7 @@ watch(chromeWrapRef, (el, prev) => {
 
 onBeforeUnmount(() => {
   queryEpoch++;
+  stopTreeResize();
   if (searchTimer) clearTimeout(searchTimer);
   if (readMarkTimer) clearTimeout(readMarkTimer);
   if (chromeResizeObs) chromeResizeObs.disconnect();
@@ -946,10 +1051,15 @@ function folderSubPath(doc: WorkbenchDoc): string {
   const idx = norm.lastIndexOf('/');
   return idx > 0 ? norm.slice(0, idx) : tr('role.root');
 }
+const trash = useTrash();
 </script>
 
 <template>
-  <div class="files-hub" :class="{ 'tree-collapsed': treeCollapsed }">
+  <div
+    class="files-hub"
+    :class="{ 'tree-collapsed': treeCollapsed, 'is-resizing': treeResizing }"
+    :style="{ '--files-tree-w': `${treeWidthPx}px` }"
+  >
     <!-- 左栏：多级目录树（类 Obsidian，暖纸克制风） -->
     <aside class="files-tree-pane" aria-label="Vault directory tree">
       <div class="files-tree-head">
@@ -1053,6 +1163,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
             ]"
             :style="{ paddingLeft: `${26 + row.depth * 14}px` }"
             :title="row.doc.relPath"
+            @contextmenu.prevent.stop="trash.menu($event, row.doc)"
             @click="selectDoc(row.doc)"
           >
             <i class="tree-file-icon" :class="`type-${row.doc.fileTypeCode}`" aria-hidden="true">
@@ -1065,6 +1176,17 @@ function folderSubPath(doc: WorkbenchDoc): string {
         </template>
       </div>
     </aside>
+
+    <!-- 类 Obsidian 目录树拖拽分隔条（支持左右拖拽调宽、双击恢复默认宽度） -->
+    <div
+      v-if="!treeCollapsed"
+      class="files-tree-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      :title="locale === 'en-US' ? 'Drag to resize sidebar · Double-click to reset' : '左右拖拽调整目录栏宽度 · 双击恢复默认'"
+      @pointerdown="onTreeResizerDown"
+      @dblclick="resetTreeWidth"
+    ></div>
 
     <!-- 右栏：工作内容区（统一全头部纯 GPU 自动隐藏 + 手动一键收起，零 iframe 重排） -->
     <section
@@ -1198,8 +1320,19 @@ function folderSubPath(doc: WorkbenchDoc): string {
             <small>{{ activeDoc?.relPath || activeInlineBrief?.relPath || inlineActiveTab?.url || '' }}</small>
           </div>
           <div class="files-reader-actions">
-            <ReadingTools v-if="activeDoc && isMarkdownDoc" :key="activeDoc.assetId" inline :locale="locale"
-              :headings="parsedMarkdown?.headings ?? []" :active="inlineHeading" @jump="jumpInline" />
+            <ReadingTools
+              v-if="activeDoc && isMarkdownDoc"
+              :key="activeDoc.assetId"
+              inline
+              :locale="locale"
+              :headings="inlineHeadings"
+              :active="inlineHeading"
+              v-model:expanded="inlineOutlineExpanded"
+              :pinned="inlineTocOpen"
+              @toggle="toggleInlineToc"
+              @jump="jumpInline"
+            />
+            <button v-if="activeDoc" class="btn doc-more" :aria-label="locale === 'en-US' ? 'More' : '更多操作'" @click="trash.menu($event, activeDoc)">•••</button>
             <FavoriteButton v-if="activeDoc && props.favorites" :doc="activeDoc" :model="props.favorites" :locale="locale" />
             <button v-if="activeDoc" type="button" class="btn" @click="copyRelPath(activeDoc.relPath)">
               {{ tr('files.copyPath') }}
@@ -1374,39 +1507,62 @@ function folderSubPath(doc: WorkbenchDoc): string {
           />
         </div>
 
-        <div v-else-if="activeDoc && !isInlineWebActive" ref="inlineReaderBodyRef" class="files-prose-scroll" @scroll.passive="onReaderScroll">
-          <article class="files-prose-card" :class="{ wide: layout.wide }"
-            :style="isMarkdownDoc ? readingStyle : undefined">
-            <MarkdownHeader v-if="isMarkdownDoc" :doc="activeDoc" :parsed="parsedMarkdown" :locale="locale" />
-            <template v-else>
-              <h1 class="files-doc-h1">{{ activeDoc.title }}</h1>
-              <div class="files-doc-sub">
-                <span>{{ labelDocContainer(locale, activeDoc) }}</span>
-                <span>·</span>
-                <span>{{ labelFileType(locale, activeDoc.fileTypeCode) }}</span>
-              </div>
-            </template>
-            <div
-              v-if="isMarkdownDoc && renderedMarkdownHtml"
-              class="md-prose"
-              @click="onInlineProseClick"
-              @error.capture="showMissingImage"
-              v-html="renderedMarkdownHtml"
-            ></div>
-            <pre
-              v-else-if="renderedPlainHtml"
-              class="files-plain-body"
-              @click="onInlineProseClick"
-              v-html="renderedPlainHtml"
-            ></pre>
-            <p v-else-if="activeDoc.bodyPending" class="empty">
-              {{ locale === 'en-US' ? 'Loading content…' : '正在加载文档内容…' }}
-            </p>
-            <p v-else-if="isMarkdownDoc" class="empty">
-              {{ locale === 'en-US' ? 'No body text available' : '暂无可显示的正文' }}
-            </p>
-            <p v-else class="empty">{{ tr('files.emptyList') }}</p>
-          </article>
+        <div
+          v-else-if="activeDoc && !isInlineWebActive"
+          class="files-reading-split"
+          :class="{ 'has-toc': showInlineToc }"
+        >
+          <div ref="inlineReaderBodyRef" class="files-prose-scroll" @scroll.passive="onReaderScroll">
+            <article
+              class="files-prose-card"
+              :class="{
+                comfort: layout.widthMode === 'comfort',
+                wide: layout.widthMode === 'wide',
+                full: layout.widthMode === 'full',
+              }"
+              :style="isMarkdownDoc ? readingStyle : undefined"
+            >
+              <MarkdownHeader v-if="isMarkdownDoc" :doc="activeDoc" :parsed="parsedMarkdown" :locale="locale" />
+              <template v-else>
+                <h1 class="files-doc-h1">{{ activeDoc.title }}</h1>
+                <div class="files-doc-sub">
+                  <span>{{ labelDocContainer(locale, activeDoc) }}</span>
+                  <span>·</span>
+                  <span>{{ labelFileType(locale, activeDoc.fileTypeCode) }}</span>
+                </div>
+              </template>
+              <div
+                v-if="isMarkdownDoc && renderedMarkdownHtml"
+                class="md-prose"
+                @click="onInlineProseClick"
+                @error.capture="showMissingImage"
+                v-html="renderedMarkdownHtml"
+              ></div>
+              <pre
+                v-else-if="renderedPlainHtml"
+                class="files-plain-body"
+                @click="onInlineProseClick"
+                v-html="renderedPlainHtml"
+              ></pre>
+              <p v-else-if="activeDoc.bodyPending" class="empty">
+                {{ locale === 'en-US' ? 'Loading content…' : '正在加载文档内容…' }}
+              </p>
+              <p v-else-if="isMarkdownDoc" class="empty">
+                {{ locale === 'en-US' ? 'No body text available' : '暂无可显示的正文' }}
+              </p>
+              <p v-else class="empty">{{ tr('files.emptyList') }}</p>
+            </article>
+          </div>
+
+          <aside v-if="showInlineToc" class="files-inline-toc" :aria-label="tr('reader.tocTitle')">
+            <ReadingOutline
+              v-model:expanded="inlineOutlineExpanded"
+              :headings="inlineHeadings"
+              :locale="locale"
+              :active="inlineHeading"
+              @jump="jumpInline"
+            />
+          </aside>
         </div>
       </div>
 
@@ -1449,7 +1605,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
           </div>
 
           <template v-if="filteredSearchHits.length">
-            <div v-for="hit in filteredSearchHits" :key="hit.doc.assetId" class="file-row">
+            <div v-for="hit in filteredSearchHits" :key="hit.doc.assetId" @contextmenu.prevent.stop="trash.menu($event, hit.doc)" class="file-row">
               <button
                 type="button"
                 class="file"
@@ -1502,7 +1658,7 @@ function folderSubPath(doc: WorkbenchDoc): string {
           </div>
 
           <template v-if="visibleFolderDocs.length">
-            <div v-for="doc in visibleFolderDocs" :key="doc.assetId" class="file-row">
+            <div v-for="doc in visibleFolderDocs" :key="doc.assetId" @contextmenu.prevent.stop="trash.menu($event, doc)" class="file-row">
               <button
                 type="button"
                 class="file"

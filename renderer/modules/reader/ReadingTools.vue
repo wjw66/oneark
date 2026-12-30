@@ -4,7 +4,13 @@ import ReadingOutline from './ReadingOutline.vue';
 import type { LocaleCode } from '../../../contracts';
 import type { MarkdownHeading } from '../../markdown';
 import { t } from '../../i18n';
-import { layout, setLayout } from './readingLayout';
+import {
+  WIDTH_MODES,
+  type ReaderWidthMode,
+  cycleWidthMode,
+  layout,
+  setLayout,
+} from './readingLayout';
 import {
   customSkins,
   deleteCustomReaderSkin,
@@ -29,11 +35,15 @@ const english = computed(() => props.locale === 'en-US');
 const labels = computed(() => english.value
   ? { title: 'Reading settings', reset: 'Reset layout', size: 'Size', face: 'Font', leading: 'Spacing',
       width: 'Width', theme: 'Theme', skins: 'CSS Skins', importSkin: 'Import .css', openDir: 'Skins Folder',
-      faces: ['Sans', 'Serif'], widths: ['Standard', 'Wide'],
+      faces: ['Sans', 'Serif'],
+      widthMap: { comfort: 'Focus', wide: 'Wide', full: 'Full' } as Record<ReaderWidthMode, string>,
+      cycleHint: 'Click to switch reading width (Focus / Wide / Full)',
       spacing: ['Tight', 'Regular', 'Loose'], mist: 'Mist', pine: 'Pine', ink: 'Night' }
   : { title: '阅读设置', reset: '重置排版', size: '字号', face: '字体', leading: '行距',
       width: '版心', theme: '配色', skins: '皮肤包', importSkin: '导入 .css', openDir: '皮肤目录',
-      faces: ['黑体', '宋体'], widths: ['标准', '宽幅'],
+      faces: ['黑体', '宋体'],
+      widthMap: { comfort: '适中', wide: '宽幅', full: '铺满' } as Record<ReaderWidthMode, string>,
+      cycleHint: '点击一键切换版心宽度（宽幅 / 铺满 / 适中）',
       spacing: ['紧凑', '舒适', '宽松'], mist: '雾白', pine: '松绿', ink: '夜读' });
 const skinError = ref('');
 const validSkins = computed(() => customSkins.value.filter((s) => s.valid));
@@ -72,12 +82,20 @@ function jump(id: string) {
 
 <template>
   <div class="reader-tools">
+    <button
+      type="button"
+      class="reader-tool-btn reading-width-btn"
+      :class="{ active: layout.widthMode === 'full' }"
+      :title="labels.cycleHint"
+      :aria-label="`${labels.width}: ${labels.widthMap[layout.widthMode]}`"
+      @click="cycleWidthMode()"
+    >↔ {{ labels.widthMap[layout.widthMode] }}</button>
     <button type="button" class="reader-tool-btn reading-aa" :popovertarget="settingsId"
       :title="labels.title" :aria-label="labels.title">Aa</button>
     <template v-if="headings.length">
-      <button v-if="!inline && headings.length >= 2" type="button" class="reader-tool-btn reading-pin"
+      <button v-if="headings.length >= 2" type="button" class="reader-tool-btn reading-pin"
         :class="{ active: pinned }" :aria-pressed="pinned" @click="emit('toggle')">{{ t(locale,'reader.tocToggle') }}</button>
-      <button type="button" class="reader-tool-btn" :class="{ 'reading-compact': !inline && headings.length >= 2 }"
+      <button type="button" class="reader-tool-btn" :class="{ 'reading-compact': headings.length >= 2 }"
         :popovertarget="outlineId">{{ t(locale,'reader.tocToggle') }}</button>
       <div :id="outlineId" ref="outline" popover="auto" @beforetoggle="positionPanel"
         @toggle="outlineOpen = $event.newState === 'open'" class="reading-panel reading-outline"
@@ -97,16 +115,24 @@ function jump(id: string) {
           <button type="button" :aria-label="t(locale, 'reader.fontSmaller')" :disabled="layout.size <= 14"
             @click="setLayout({ size: layout.size - 1 })">A−</button>
           <output>{{ layout.size }} px</output>
-          <button type="button" :aria-label="t(locale, 'reader.fontLarger')" :disabled="layout.size >= 24"
+          <button type="button" :aria-label="t(locale, 'reader.fontLarger')" :disabled="layout.size >= 28"
             @click="setLayout({ size: layout.size + 1 })">A+</button>
         </div>
       </div>
-      <div v-for="field in (['serif', 'wide'] as const)" :key="field" class="reading-row">
-        <span>{{ field === 'serif' ? labels.face : labels.width }}</span>
+      <div class="reading-row">
+        <span>{{ labels.face }}</span>
         <div class="reading-choices">
-          <button v-for="(name, i) in field === 'serif' ? labels.faces : labels.widths" :key="name"
-            type="button" :aria-pressed="layout[field] === Boolean(i)"
-            @click="setLayout({ [field]: Boolean(i) })">{{ name }}</button>
+          <button v-for="(name, i) in labels.faces" :key="name"
+            type="button" :aria-pressed="layout.serif === Boolean(i)"
+            @click="setLayout({ serif: Boolean(i) })">{{ name }}</button>
+        </div>
+      </div>
+      <div class="reading-row">
+        <span>{{ labels.width }}</span>
+        <div class="reading-choices">
+          <button v-for="mode in WIDTH_MODES" :key="mode"
+            type="button" :aria-pressed="layout.widthMode === mode"
+            @click="setLayout({ widthMode: mode })">{{ labels.widthMap[mode] }}</button>
         </div>
       </div>
       <div class="reading-row">

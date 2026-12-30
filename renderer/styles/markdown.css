@@ -1,6 +1,11 @@
 .md-prose {
+  --reader-optical-size: clamp(
+    var(--reader-font-size, 17px),
+    calc(var(--reader-font-size, 17px) + (100cqi - 1240px) * 0.0016),
+    calc(var(--reader-font-size, 17px) + 1.5px)
+  );
   color: var(--ink);
-  font: var(--reader-font-size, 17px)/var(--reader-leading, 1.85) var(--reader-face, var(--sans));
+  font: var(--reader-optical-size)/var(--reader-leading, 1.85) var(--reader-face, var(--sans));
   text-spacing-trim: trim-start;
   text-autospace: normal;
   overflow-wrap: anywhere;
@@ -41,6 +46,16 @@
 .md-prose li { margin: .32em 0; padding-left: .2em; }
 .md-prose li::marker { color: var(--pine); font-weight: 550; }
 .md-prose li > :is(ul,ol,p) { margin: .25em 0; }
+/* Obsidian-style nested list hierarchy relationship guide lines */
+.md-prose li > :is(ul, ol) {
+  margin-inline-start: -0.35em;
+  padding-inline-start: 1.45em;
+  border-inline-start: 1.5px solid color-mix(in srgb, var(--line) 85%, transparent);
+  transition: border-color 140ms ease;
+}
+.md-prose li:hover > :is(ul, ol) {
+  border-inline-start-color: color-mix(in srgb, var(--pine) 34%, var(--line));
+}
 /* Marked places the checkbox directly in a tight item and inside a paragraph in a loose one.
    Reserve the marker gutter without putting the rest of the text in a flex/grid layout. */
 .md-prose li:has(> input[type="checkbox"], > p:first-child > input[type="checkbox"]) {
@@ -123,8 +138,10 @@
 .md-callout {
   --signal: var(--pine);
   margin: 1.4em 0;
-  padding: .85em 1.15em;
-  border-radius: 9px;
+  padding: .9em 1.2em;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--signal) 20%, var(--line));
+  border-inline-start: 3.5px solid var(--signal);
   background: color-mix(in srgb, var(--signal) 8%, var(--paper));
   font-size: .95em;
 }
@@ -291,8 +308,14 @@
 .md-mermaid-canvas > svg { display: block; margin-inline: auto; height: auto; }
 .md-mermaid-canvas.near-fit > svg, .md-mermaid.fit .md-mermaid-canvas > svg { max-width: 100% !important; }
 .md-mermaid-canvas :is(p,span) { margin: 0; }
-@media (min-width: 860px) {
-  .reader-paper .md-prose > .md-mermaid { max-width: none; margin-inline: -30px; }
+/* Beyond Obsidian: in focused comfort column on wide monitors, let diagrams & wide tables break out gracefully */
+@media (min-width: 1360px) {
+  :is(.reader-stage.comfort .reader-paper, .files-prose-card.comfort) .md-prose > :is(.md-mermaid, .md-table-wrap) {
+    max-width: none;
+    width: min(calc(100% + 140px), calc(100vw - 380px));
+    margin-left: 50%;
+    transform: translateX(-50%);
+  }
 }
 .md-mermaid:not(.can-fit) [data-md-action=fit] { display: none; }
 .md-mermaid.can-fit:not(.fit,.show-source) .md-code-lang::after {

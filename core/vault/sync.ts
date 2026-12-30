@@ -68,7 +68,15 @@ export function planDiskChanges(
   existingAssets: PersistedAssetRecord[], files: ScannedFile[], roleByContainer: Map<string, SemanticRoleCode>,
   now: string, isBaselineScan: boolean, incremental: boolean,
 ) {
-  // Existing disk-backed assets (exclude inbox quick notes stored in .ark/inbox/).
+  // 主动移除不同于暂时缺失。跨端靠内容识别，同一文件原地编辑仍按文件号排除。
+  const excluded = new Map(existingAssets.filter(a => a.excluded).map(a => [a.relPath, a]));
+  if (excluded.size) {
+    existingAssets = existingAssets.filter(a => !a.excluded);
+    files = files.filter(file => {
+      const prior = excluded.get(file.relPath);
+      return !prior || (prior.fingerprint !== file.fingerprint && (!prior.fsIno || prior.fsIno !== file.fsIno));
+    });
+  }
   const existingByPath = new Map<string, PersistedAssetRecord>(existingAssets.map((a) => [a.relPath, a]));
   const scannedPathSet = new Set(files.map((f) => f.relPath));
 

@@ -2,6 +2,7 @@ import type { ReadingPoint } from '../modules/reader/readingLayout';
 
 export type PrimaryView =
   | 'today'
+  | 'trash'
   | 'tasks'
   | 'goals'
   | 'files'

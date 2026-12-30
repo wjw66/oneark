@@ -233,22 +233,45 @@ async function verify() {
   }
   const outlineGeometry = () => run(`(() => {
     const area = document.querySelector('.workspace');
+    const areaRect = area.getBoundingClientRect();
     const paper = area.querySelector('.reader-paper').getBoundingClientRect();
     const outline = area.querySelector('.reader-toc')?.getBoundingClientRect();
+    const canvasRight = outline ? outline.left : area.clientWidth + areaRect.left;
     return {
       width: paper.width,
-      offset: (paper.left + paper.right) / 2 - (area.getBoundingClientRect().left + area.clientWidth / 2),
+      offset: (paper.left + paper.right) / 2 - (areaRect.left + canvasRight) / 2,
       gap: outline ? outline.left - paper.right : null,
+      tocWidth: outline ? outline.width : 0,
     };
   })()`);
   const docked = await outlineGeometry();
-  assert.ok(Math.abs(docked.offset) < 1 && docked.gap >= 54 && docked.width >= 900, JSON.stringify(docked));
+  assert.ok(Math.abs(docked.offset) < 1 && docked.gap >= 0 && docked.width >= 1080, JSON.stringify(docked));
+  await viewport(1920, 1080);
+  const docked1080p = await outlineGeometry();
+  assert.ok(
+    Math.abs(docked1080p.offset) < 1 && docked1080p.gap >= 0 && docked1080p.width >= 1500,
+    'Focus reader must fill 27-inch 4K@2x (1920px) generously: ' + JSON.stringify(docked1080p),
+  );
   await viewport(2560, 1440);
   const docked2k = await outlineGeometry();
   assert.ok(
-    Math.abs(docked2k.offset) < 1 && docked2k.gap >= 54 && docked2k.width >= 1450,
-    'Focus reader must scale adaptively on 2K/large screens: ' + JSON.stringify(docked2k),
+    Math.abs(docked2k.offset) < 1 && docked2k.gap >= 0 && docked2k.width >= 2050,
+    'Focus reader must scale generously on 27-inch 2K/5K (2560px): ' + JSON.stringify(docked2k),
   );
+  // Test 1-click toolbar width cycle: Wide -> Full (100% canvas) -> Comfort -> Wide
+  await click('.workspace .reading-width-btn');
+  const full2k = await outlineGeometry();
+  assert.ok(
+    full2k.width >= 2300 && Math.abs(full2k.gap) < 1.5,
+    'Full width mode must fill 100% of reading canvas beside docked outline: ' + JSON.stringify(full2k),
+  );
+  await click('.workspace .reading-width-btn');
+  const comfort2k = await outlineGeometry();
+  assert.ok(
+    comfort2k.width >= 1200 && comfort2k.width <= 1360,
+    'Comfort mode must constrain to focused book width: ' + JSON.stringify(comfort2k),
+  );
+  await click('.workspace .reading-width-btn');
   await viewport(1440, 900);
   assert.equal(await run("document.querySelector('.reader-toc [aria-label=\"展开 可展开小节\"]') === null"), true);
   await click('.reader-toc [aria-label="展开 大纲测试"]');
@@ -378,30 +401,201 @@ async function verify() {
   await submit('task-smoke');
   await click('#nav button:nth-of-type(2)');
   await wait("document.body.innerText.includes('task-smoke')");
+
+  // Verify subtask creation & PointerEvent drag-and-drop reordering in BOTH Detail Editor and Left List Stream
+  for (const subTitle of ['Sub-Alpha', 'Sub-Beta', 'Sub-Gamma']) {
+    await run(`(() => {
+      const inp = document.querySelector('.subtask-add input');
+      inp.value = ${JSON.stringify(subTitle)};
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await wait("Boolean(document.querySelector('.subtask-add button[type=\"submit\"]'))");
+    await run("document.querySelector('.subtask-add').requestSubmit()");
+    await wait(`document.body.innerText.includes(${JSON.stringify(subTitle)})`);
+  }
+  await wait("document.querySelectorAll('.subtasks-list .subtask-row').length === 3 && document.querySelectorAll('.tasks-row-children .tasks-sub-item').length === 3");
+  assert.equal(
+    await run("document.querySelectorAll('.subtasks-list .subtask-drag-grip').length"),
+    3,
+    'Detail panel subtasks should render drag grips when count > 1',
+  );
+
+  // Drag 1 (Right Detail Panel): drag 3rd subtask ('Sub-Gamma') above 1st subtask ('Sub-Alpha')
+  const drag1Coords = await run(`(() => {
+    const rows = Array.from(document.querySelectorAll('.subtasks-list .subtask-row'));
+    const src = rows[2];
+    const dst = rows[0];
+    const sRect = src.getBoundingClientRect();
+    const dRect = dst.getBoundingClientRect();
+    const sx = sRect.left + 20;
+    const sy = sRect.top + sRect.height / 2;
+    const dx = dRect.left + 20;
+    const dy = dRect.top + 2;
+    src.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: sx, clientY: sy }));
+    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: dx, clientY: dy }));
+    return { dx, dy };
+  })()`);
+  await wait(
+    "document.querySelector('.subtasks-list.is-sorting') && document.querySelectorAll('.subtasks-list .subtask-row')[0]?.classList.contains('drop-before') && Boolean(document.querySelector('.subtask-drop-line.is-before')) && Boolean(document.querySelector('.subtask-floating-card'))",
+  );
+  await run(
+    `window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: ${drag1Coords.dx}, clientY: ${drag1Coords.dy} }))`,
+  );
+  await wait(
+    "Array.from(document.querySelectorAll('.subtasks-list .subtask-title')).map(el => el.textContent.trim()).join(',') === 'Sub-Gamma,Sub-Alpha,Sub-Beta'",
+  );
+  await wait(
+    "Array.from(document.querySelectorAll('.tasks-row-children .tasks-sub-item-title')).map(el => el.textContent.trim()).join(',') === 'Sub-Gamma,Sub-Alpha,Sub-Beta'",
+  );
+
+  // Drag 2 (Left Inline Task Stream): drag 3rd subtask ('Sub-Beta') above 2nd subtask ('Sub-Alpha')
+  const drag2Coords = await run(`(() => {
+    const rows = Array.from(document.querySelectorAll('.tasks-row-children .tasks-sub-item'));
+    const src = rows[2];
+    const dst = rows[1];
+    const sRect = src.getBoundingClientRect();
+    const dRect = dst.getBoundingClientRect();
+    const sx = sRect.left + 20;
+    const sy = sRect.top + sRect.height / 2;
+    const dx = dRect.left + 20;
+    const dy = dRect.top + 3;
+    src.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: sx, clientY: sy }));
+    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: dx, clientY: dy }));
+    return { dx, dy };
+  })()`);
+  await wait(
+    "document.querySelector('.tasks-row-children.is-sorting') && document.querySelectorAll('.tasks-row-children .tasks-sub-item')[1]?.classList.contains('drop-before') && Boolean(document.querySelector('.subtask-drop-line.is-before')) && Boolean(document.querySelector('.subtask-floating-card'))",
+  );
+  await run(
+    `window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: ${drag2Coords.dx}, clientY: ${drag2Coords.dy} }))`,
+  );
+  await wait(
+    "Array.from(document.querySelectorAll('.tasks-row-children .tasks-sub-item-title')).map(el => el.textContent.trim()).join(',') === 'Sub-Gamma,Sub-Beta,Sub-Alpha'",
+  );
+  await wait(
+    "Array.from(document.querySelectorAll('.subtasks-list .subtask-title')).map(el => el.textContent.trim()).join(',') === 'Sub-Gamma,Sub-Beta,Sub-Alpha'",
+  );
   await click('#nav button[title="目标规划"]');
   await wait("Boolean(document.querySelector('.goals-workspace'))");
   await click('#nav button[title="文件空间"]');
   phase = 'checking Files workspace layout and search';
-  await run(`Array.from(document.querySelectorAll('.files-main-pane .file-row button.file')).find(el => el.innerText.includes('reference'))?.click()`);
+  const referenceButton = "Array.from(document.querySelectorAll('.files-main-pane .file-row button.file')).find(el => el.querySelector('b')?.textContent === 'reference')";
+  await wait(referenceButton);
+  await run(referenceButton + '.click()');
   await verifyChecklist('.files-prose-card .md-prose');
+  await viewport(1920, 1080);
+  const files1080Width = await run("document.querySelector('.files-prose-card').getBoundingClientRect().width");
+  assert.ok(files1080Width >= 1450, 'Files inline reader must scale generously on 27-inch 4K@2x (1920px): ' + files1080Width);
   await viewport(2560, 1440);
   const files2kWidth = await run("document.querySelector('.files-prose-card').getBoundingClientRect().width");
-  assert.ok(files2kWidth >= 1450, 'Files inline reader must scale adaptively on 2K/large screens: ' + files2kWidth);
+  assert.ok(files2kWidth >= 1980, 'Files inline reader must scale generously on 27-inch 2K/5K (2560px): ' + files2kWidth);
+  // Test Obsidian-style resizable left directory tree + docked right inline Outline in FilesWorkspace
+  await run(`(() => {
+    const resizer = document.querySelector('.files-tree-resizer');
+    const r = resizer.getBoundingClientRect();
+    resizer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: r.left + 4, clientY: r.top + 80 }));
+    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 56, clientY: r.top + 80 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 56, clientY: r.top + 80 }));
+  })()`);
+  await wait("Math.round(document.querySelector('.files-tree-pane').getBoundingClientRect().width) === 300");
+  await run("document.querySelector('.files-tree-resizer').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
+  await wait("Math.round(document.querySelector('.files-tree-pane').getBoundingClientRect().width) === 248");
+  await click('.files-reader-actions .reading-pin');
+  await wait("Boolean(document.querySelector('.files-inline-toc')) && document.querySelector('.files-inline-toc').getBoundingClientRect().width >= 200");
+  await click('.files-reader-actions .reading-pin');
+  await wait("!document.querySelector('.files-inline-toc')");
   await verifyNarrowReader('.files-prose-card .md-prose');
   // Verify multi-tab switching inside FilesWorkspace inline reader too!
   await click('.files-prose-card .md-internal-link[data-internal-link="./report.html"]');
   await wait("document.querySelectorAll('.files-main-chrome .reader-tab-pill').length === 2");
   await click('.files-main-chrome .reader-tab-pill:first-child');
   await wait("Boolean(document.querySelector('.files-prose-card .md-prose'))");
+  phase = '回收站与文件空间';
+  await click('.files-reader-actions .doc-more');
+  await click('.remove-action');
+  await wait("document.querySelector('#document-removal[open] input[value=local]:enabled')");
+  await click('#document-removal input[value=local]');
+  await click('#document-removal .foot .btn:first-child');
+  assert.ok(fs.existsSync(path.join(vault, 'reference.md')));
+  await click('.files-tree-tools .tiny-icon-btn');
+  await run(`document.querySelector('.files-tree-pane [title="reference.md"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`);
+  await click('.remove-action');
+  await wait("document.querySelector('#document-removal[open] input[value=platform]:checked')");
+  await click('#document-removal .primary');
+  await wait("document.querySelector('#notice button')");
+  assert.equal(store.searchWorkbench('reader-check-482').docs.length, 0);
+  assert.ok(fs.existsSync(path.join(vault, 'reference.md')));
+  await click('#notice button');
+  await wait(`document.querySelector('.files-tree-pane [title="reference.md"]')`);
+  assert.equal(store.searchWorkbench('reader-check-482').docs.length, 1);
+  phase = '本地删除失败后保留原件和入口';
+  const removeDocument = store.removeDocument.bind(store);
+  store.removeDocument = (id, mode, token) => removeDocument(id, mode, token, async () => { throw Error('模拟废纸篓不可用'); });
+  await run(`document.querySelector('.files-tree-pane [title="reference.md"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`);
+  await click('.remove-action');
+  await wait("document.querySelector('#document-removal[open] input[value=local]:enabled')");
+  await click('#document-removal input[value=local]');
+  await click('#document-removal .destructive');
+  await wait("document.querySelector('#document-removal[open]')?.innerText.includes('模拟废纸篓不可用')");
+  assert.ok(fs.existsSync(path.join(vault, 'reference.md')));
+  assert.equal(store.getWorkbenchSnapshot(false).documentTrash.length, 0);
+  await click('#document-removal .foot .btn:first-child');
+  store.removeDocument = removeDocument;
+  phase = '随手记移除与恢复';
+  await click('#nav button[title="随手记"]');
+  await click('.inbox-card .doc-more');
+  await click('.remove-action');
+  await click('#document-removal .primary');
+  await wait("!document.querySelector('.inbox-card .doc-more')");
+  assert.equal(store.searchWorkbench('capture-smoke').docs.length, 0);
+  await click('#nav-trash');
+  await wait("document.querySelector('.recycle .tasks-trash-row')");
+  await viewport(390, 844);
+  await wait("document.querySelector('.recycle').getBoundingClientRect().width > 320");
+  assert.ok(await run('document.documentElement.scrollWidth <= innerWidth'));
+  await viewport(1440, 900);
+  await click('.recycle .tasks-trash-actions .btn');
+  await wait("!document.querySelector('.recycle .tasks-trash-row')");
+  assert.equal(store.searchWorkbench('capture-smoke').docs.length, 1);
+  await click('#nav button[title="待办事项"]');
+  await click('.tasks-tabs button:last-child');
+  await wait("document.querySelector('.recycle .tabs button:last-child.active')");
   for (const index of [5, 6, 1]) await click('#nav button:nth-of-type(' + index + ')');
   await click('#searchBtn');
   await wait("document.querySelector('#lookup input')===document.activeElement");
+  phase = '搜索移除、清空及设置重新收录';
+  await run(`(() => {
+    const input = document.querySelector('#query');
+    input.value = 'reader-check-482';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await wait("document.querySelector('#lookup .file-row')?.innerText.includes('reference')");
+  await run(`document.querySelector('#lookup .file-row').dispatchEvent(new MouseEvent('contextmenu',{ bubbles:true }))`);
+  await click('.remove-action');
+  await click('#document-removal .primary');
+  await click('#nav-trash');
+  await click('.recycle .tasks-trash-head button');
+  await click('.recycle dialog[open] .foot button:last-child');
+  await wait("!document.querySelector('.recycle .tasks-trash-row')");
+  assert.ok(fs.existsSync(path.join(vault, 'reference.md')));
+  assert.equal(store.getWorkbenchSnapshot(false).documentTrash[0].cleared, true);
+  await click('#navigation .profile-btn');
+  await run(`Array.from(document.querySelectorAll('.profile-popover .profile-pop-item')).find(el => el.querySelector('kbd'))?.click()`);
+  await click('.settings-tabs button:last-child');
+  await wait("document.body.innerText.includes('重新收录')");
+  await run(`Array.from(document.querySelectorAll('.settings-card button')).find(el => el.innerText.includes('重新收录')).click()`);
+  await wait("!document.body.innerText.includes('重新收录')");
   store.close();
   store.open(vault);
+  assert.equal(store.searchWorkbench('reader-check-482').docs.length, 1);
   assert.equal(readFavorites(vault).items.find(item => item.kind === 'document')?.relPath, 'reference.md');
   assert.equal(readFavorites(vault).items.find(item => item.kind === 'url')?.url, 'https://example.org/onboarding');
   assert.equal(store.searchWorkbench('capture-smoke').docs.length, 1);
   assert.equal(store.getDataDb().listTodos()[0].title, 'task-smoke');
+  assert.deepEqual(
+    store.getDataDb().listTodos()[0].subtasks.map((s) => s.title),
+    ['Sub-Gamma', 'Sub-Beta', 'Sub-Alpha'],
+  );
   assert.deepEqual(errors, []);
   localWebServer.closeAllConnections?.();
   localWebServer.close();

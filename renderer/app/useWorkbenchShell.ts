@@ -59,7 +59,7 @@ export function useWorkbenchShell(options: {
 
   function showNotice(
     text: string,
-    opts: { tone?: 'info' | 'error'; actionLabel?: string; onAction?: () => void } = {},
+    opts: { tone?: 'info' | 'error'; actionLabel?: string; onAction?: () => void; duration?: number } = {},
   ): void {
     if (noticeTimer) clearTimeout(noticeTimer);
     notice.value = { text, ...opts };
@@ -67,7 +67,7 @@ export function useWorkbenchShell(options: {
       () => {
         notice.value = null;
       },
-      opts.actionLabel ? 8000 : 2800,
+      opts.duration ?? (opts.actionLabel ? 8000 : 2800),
     );
   }
 

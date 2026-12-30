@@ -297,7 +297,7 @@ for (const mdFile of mdFiles) {
   }
 }
 
-// 6. Create final ZIP (PowerShell on Windows, ditto/zip on macOS/Linux)
+// 6. Create final ZIP (PowerShell on Windows, Python/zip on macOS/Linux)
 if (isWinHost) {
   execFileSync(
     'powershell.exe',
@@ -311,10 +311,11 @@ if (isWinHost) {
   );
   fs.copyFileSync(outAsciiZip, outZip);
 } else if (process.platform === 'darwin') {
-  execFileSync('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', kitDir, outZip], {
-    stdio: 'inherit',
+  // 显式标记中文文件名为 UTF-8，避免 Windows 解压时出现乱码和资源分支文件。
+  execFileSync('python3', ['-m', 'zipfile', '-c', outAsciiZip, path.basename(kitDir)], {
+    cwd: dist, stdio: 'inherit',
   });
-  fs.copyFileSync(outZip, outAsciiZip);
+  fs.copyFileSync(outAsciiZip, outZip);
 } else {
   execFileSync('zip', ['-q', '-r', outAsciiZip, path.basename(kitDir)], { cwd: dist, stdio: 'inherit' });
   fs.copyFileSync(outAsciiZip, outZip);

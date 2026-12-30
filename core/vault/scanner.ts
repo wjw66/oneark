@@ -149,13 +149,26 @@ function isInsideRoot(realRoot: string, candidate: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
-function computeFileFingerprint(absPath: string, sizeBytes: number): string {
+export function computeBufferFingerprint(buf: Buffer): string {
+  const sizeBytes = buf.byteLength;
   const hash = crypto.createHash('sha256');
   if (sizeBytes <= FULL_HASH_MAX_BYTES) {
-    hash.update(fs.readFileSync(absPath));
+    hash.update(buf);
     return hash.digest('hex');
   }
+  hash.update(`size:${sizeBytes}\0`);
+  hash.update(buf.subarray(0, Math.min(SAMPLE_SLICE_BYTES, sizeBytes)));
+  const tailOffset = Math.max(0, sizeBytes - SAMPLE_SLICE_BYTES);
+  hash.update(buf.subarray(tailOffset));
+  return hash.digest('hex');
+}
 
+export function computeFileFingerprint(absPath: string, sizeBytes: number): string {
+  if (sizeBytes <= FULL_HASH_MAX_BYTES) {
+    return computeBufferFingerprint(fs.readFileSync(absPath));
+  }
+
+  const hash = crypto.createHash('sha256');
   hash.update(`size:${sizeBytes}\0`);
   const fd = fs.openSync(absPath, 'r');
   try {
@@ -179,13 +192,13 @@ function readTextBodySafely(absPath: string, fileTypeCode: FileTypeCode, sizeByt
   return fs.readFileSync(absPath, 'utf-8');
 }
 
-function normalizeFsIno(ino: number | bigint | undefined): string {
+export function normalizeFsIno(ino: number | bigint | undefined): string {
   if (typeof ino === 'bigint') return ino > 0n ? String(ino) : '';
   if (typeof ino === 'number') return Number.isFinite(ino) && ino > 0 ? String(ino) : '';
   return '';
 }
 
-function deriveTitle(fileName: string, ext: string): string {
+export function deriveTitle(fileName: string, ext: string): string {
   if (!ext) return fileName;
   const stem = fileName.slice(0, fileName.length - ext.length).trim();
   return stem || fileName;

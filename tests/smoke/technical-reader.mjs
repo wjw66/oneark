@@ -120,10 +120,16 @@ assert.equal(stepped?.savedScrollTop, 320);
 
 console.log('PASS Markdown basics: content, navigation, multi-format links, CJK bare URLs, multi-tab history, images, tables and search');
 const checklist = parseRichMarkdown(readFileSync(new URL('./reader-checklist.md', import.meta.url), 'utf8'));
-assert.match(checklist.html, /<li><input disabled="" type="checkbox"> <strong>/);
-assert.match(checklist.html, /<li><p><input disabled="" type="checkbox"> <strong>/);
-assert.equal(checklist.html.match(/type="checkbox"/g)?.length, 9);
-assert.equal(checklist.html.match(/checked=""/g)?.length, 4);
+const boxes = checklist.html.match(/<input\b[^>]*>/g) ?? [];
+assert.equal(boxes.length, 9);
+boxes.forEach((box, index) => {
+  assert.match(box, /type="checkbox"/);
+  assert.match(box, /\sdisabled\b/);
+  assert.ok(box.includes(`data-task-index="${index}"`));
+});
+assert.deepEqual(boxes.flatMap((box, i) => /\schecked\b/.test(box) ? [i] : []), [1, 4, 6, 8]);
+assert.match(checklist.html, /<li><input\b[^>]*> <strong>/);
+assert.match(checklist.html, /<li><p><input\b[^>]*> <strong>/);
 const parsed = parseRichMarkdown(markdown);
 assert.equal(parsed.hasMermaid, true);
 assert.equal(parsed.html.match(/data-mermaid-src=/g)?.length, 6);

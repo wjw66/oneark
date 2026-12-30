@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
+import { StorageError } from './errors';
 import { DatabaseSync } from 'node:sqlite';
 import type {
   DirectoryContainer,
+  RemovedDocument,
   FileTypeCode,
   QuickCaptureKind,
   ReadStatusCode,
@@ -19,7 +21,10 @@ export class AssetRepository {
     private readonly owner: DataDb,
   ) {}
   listDiskAssets(): PersistedAssetRecord[] {
-    return this.listAssetsMeta(false);
+    const excluded = new Set(this.documentTrash().map(row => row.assetId));
+    const assets = this.listAssetsMeta(false);
+    for (const asset of assets) if (excluded.has(asset.assetId)) asset.excluded = true;
+    return assets;
   }
 
   listAllActiveAssets(): PersistedAssetRecord[] {
@@ -566,6 +571,294 @@ export class AssetRepository {
       payload: { sizeBytes: params.sizeBytes },
     });
     return this.listDocs(true, [params.assetId])[0] ?? null;
+  }
+
+  getActiveAssetById(assetId: string): PersistedAssetRecord | null {
+    return this.getAssetById(assetId, false);
+  }
+
+  getAssetById(assetId: string, includeMissing = true): PersistedAssetRecord | null {
+    this.owner.ensureOpen();
+    const row = this.db
+      .prepare(
+        `SELECT asset_id, rel_path, title, container_code, container_label, semantic_role,
+                file_type_code, size_bytes, mtime_ms, fs_ino, fingerprint, body,
+                is_inbox, is_missing, first_seen_at, last_seen_at, display_time_hint
+         FROM assets
+         WHERE asset_id = ? AND (is_missing = 0 OR ? = 1)`,
+      )
+      .get(assetId, Number(includeMissing)) as
+      | {
+          asset_id: string;
+          rel_path: string;
+          title: string;
+          container_code: string;
+          container_label: string;
+          semantic_role: SemanticRoleCode;
+          file_type_code: FileTypeCode;
+          size_bytes: number;
+          mtime_ms: number;
+          fs_ino: string;
+          fingerprint: string;
+          body: string;
+          is_inbox: number;
+          is_missing: number;
+          first_seen_at: string;
+          last_seen_at: string;
+          display_time_hint: string | null;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      assetId: row.asset_id,
+      relPath: row.rel_path,
+      title: row.title,
+      containerCode: row.container_code,
+      containerLabel: row.container_label,
+      semanticRole: row.semantic_role,
+      fileTypeCode: row.file_type_code,
+      sizeBytes: Number(row.size_bytes),
+      mtimeMs: Number(row.mtime_ms),
+      fsIno: row.fs_ino || '',
+      fingerprint: row.fingerprint,
+      body: row.body,
+      hasBody: row.body.length > 0,
+      isInbox: row.is_inbox === 1,
+      isMissing: row.is_missing === 1,
+      firstSeenAt: row.first_seen_at,
+      lastSeenAt: row.last_seen_at,
+      displayTimeHint: row.display_time_hint ?? undefined,
+    };
+  }
+
+  insertCreatedAsset(input: {
+    assetId: string;
+    relPath: string;
+    title: string;
+    containerCode: string;
+    containerLabel: string;
+    semanticRole: SemanticRoleCode;
+    fileTypeCode: FileTypeCode;
+    sizeBytes: number;
+    mtimeMs: number;
+    fsIno: string;
+    fingerprint: string;
+    body: string;
+    firstSeenAt?: string;
+    readStatus?: ReadStatusCode;
+  }): WorkbenchDoc {
+    this.owner.ensureOpen();
+    const now = new Date().toISOString();
+    const firstSeenAt = input.firstSeenAt ?? now;
+    this.owner.transaction(() => {
+      this.db
+        .prepare('UPDATE assets SET rel_path = ? WHERE rel_path = ? AND asset_id != ?')
+        .run(`__displaced__/${input.assetId}/${input.relPath}`, input.relPath, input.assetId);
+
+      this.db
+        .prepare(
+          `INSERT INTO assets(
+             asset_id, rel_path, title, container_code, container_label, semantic_role,
+             file_type_code, size_bytes, mtime_ms, fs_ino, fingerprint, body, is_inbox, is_missing,
+             sort_order, first_seen_at, last_seen_at, display_time_hint
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, NULL)`,
+        )
+        .run(
+          input.assetId,
+          input.relPath,
+          input.title,
+          input.containerCode,
+          input.containerLabel,
+          input.semanticRole,
+          input.fileTypeCode,
+          input.sizeBytes,
+          input.mtimeMs,
+          input.fsIno,
+          input.fingerprint,
+          input.body,
+          firstSeenAt,
+          now,
+        );
+
+      this.upsertAssetState({
+        assetId: input.assetId,
+        readStatus: input.readStatus ?? 'read',
+      });
+
+      this.owner.appendActivity({
+        actor: 'user',
+        action: 'create_vault_doc',
+        targetId: input.assetId,
+        payload: { relPath: input.relPath, fileTypeCode: input.fileTypeCode },
+      });
+    });
+
+    const created = this.listDocs(true, [input.assetId])[0];
+    if (!created) {
+      throw new Error(`Failed to load newly created asset ${input.assetId}`);
+    }
+    return created;
+  }
+
+  updateEditedAsset(input: {
+    assetId: string;
+    body: string;
+    sizeBytes: number;
+    mtimeMs: number;
+    fsIno: string;
+    fingerprint: string;
+  }): WorkbenchDoc | null {
+    this.owner.ensureOpen();
+    const now = new Date().toISOString();
+    this.owner.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE assets
+           SET body = ?, size_bytes = ?, mtime_ms = ?, fs_ino = ?, fingerprint = ?, last_seen_at = ?
+           WHERE asset_id = ?`,
+        )
+        .run(
+          input.body,
+          input.sizeBytes,
+          input.mtimeMs,
+          input.fsIno,
+          input.fingerprint,
+          now,
+          input.assetId,
+        );
+      this.owner.appendActivity({
+        actor: 'user',
+        action: 'save_vault_doc',
+        targetId: input.assetId,
+        payload: { sizeBytes: input.sizeBytes },
+      });
+    });
+    return this.listDocs(true, [input.assetId])[0] ?? null;
+  }
+
+  renameAssetsBatch(
+    entries: Array<{
+      assetId: string;
+      newRelPath: string;
+      newTitle: string;
+      containerCode: string;
+      containerLabel: string;
+      semanticRole: SemanticRoleCode;
+      mtimeMs?: number;
+      fsIno?: string;
+    }>,
+  ): void {
+    if (!entries.length) return;
+    this.owner.ensureOpen();
+    const now = new Date().toISOString();
+    this.owner.transaction(() => {
+      const tempDisplace = this.db.prepare('UPDATE assets SET rel_path = ? WHERE asset_id = ?');
+      const clearTargetCollision = this.db.prepare(
+        'UPDATE assets SET rel_path = ? WHERE rel_path = ? AND asset_id != ?',
+      );
+      for (const item of entries) {
+        tempDisplace.run(`__renaming__/${item.assetId}`, item.assetId);
+      }
+      for (const item of entries) {
+        clearTargetCollision.run(
+          `__displaced__/${item.assetId}/${item.newRelPath}`,
+          item.newRelPath,
+          item.assetId,
+        );
+      }
+      const applyRename = this.db.prepare(
+        `UPDATE assets
+         SET rel_path = ?,
+             title = ?,
+             container_code = ?,
+             container_label = ?,
+             semantic_role = ?,
+             mtime_ms = COALESCE(?, mtime_ms),
+             fs_ino = COALESCE(?, fs_ino),
+             last_seen_at = ?
+         WHERE asset_id = ?`,
+      );
+      for (const item of entries) {
+        applyRename.run(
+          item.newRelPath,
+          item.newTitle,
+          item.containerCode,
+          item.containerLabel,
+          item.semanticRole,
+          typeof item.mtimeMs === 'number' ? item.mtimeMs : null,
+          typeof item.fsIno === 'string' ? item.fsIno : null,
+          now,
+          item.assetId,
+        );
+      }
+      this.owner.appendActivity({
+        actor: 'user',
+        action: 'rename_vault_asset',
+        targetId: entries[0].assetId,
+        payload: { count: entries.length, newRelPath: entries[0].newRelPath },
+      });
+    });
+  }
+
+  documentTrash(): RemovedDocument[] {
+    return this.owner.getSetting<RemovedDocument[]>('document_trash') ?? [];
+  }
+
+  clearDocumentTrash(ids: string[]): void {
+    const selected = new Set(ids);
+    this.owner.transaction(() => {
+      const rows = this.documentTrash();
+      for (const row of rows) {
+        if (selected.has(row.assetId)) {
+          row.cleared = true;
+          row.removedAt = '';
+          if (this.owner.getMode() === 'real' && !row.isInbox) {
+            this.db.prepare("UPDATE assets SET body = '' WHERE asset_id = ? AND is_missing = 1").run(row.assetId);
+          }
+        }
+      }
+      this.owner.setSetting('document_trash', rows);
+    });
+  }
+
+  restoreDocument(assetId: string, relPath: string, file?: Pick<PersistedAssetRecord, 'body' | 'mtimeMs' | 'sizeBytes' | 'fsIno' | 'fingerprint'>): WorkbenchDoc {
+    return this.owner.transaction(() => {
+      const rows = this.documentTrash();
+      if (!rows.some(r => r.assetId === assetId)) throw new StorageError('NOT_REMOVED', '记录已变化，请刷新。');
+      if (this.db.prepare('SELECT 1 FROM assets WHERE rel_path = ? AND asset_id != ?').get(relPath, assetId)) {
+        throw new StorageError('FILE_CONFLICT', '此路径已关联另一份文档，不能覆盖。');
+      }
+      this.db.prepare('UPDATE assets SET is_missing = 0, rel_path = ? WHERE asset_id = ?').run(relPath, assetId);
+      if (file) {
+        this.db.prepare(`UPDATE assets SET body=?, mtime_ms=?, size_bytes=?, fs_ino=?, fingerprint=? WHERE asset_id=?`)
+          .run(file.body, file.mtimeMs, file.sizeBytes, file.fsIno, file.fingerprint, assetId);
+      }
+      this.owner.setSetting('document_trash', rows.filter(r => r.assetId !== assetId));
+      this.owner.appendActivity({ actor: 'user', action: 'restore_document', targetId: assetId });
+      return this.listDocs(true, [assetId])[0];
+    });
+  }
+
+  markAssetMissing(assetId: string, removal: RemovedDocument, identity?: { fsIno: string; fingerprint: string }): void {
+    this.owner.ensureOpen();
+    const now = new Date().toISOString();
+    this.owner.transaction(() => {
+      const rows = this.documentTrash();
+      if (rows.some(row => row.assetId === assetId)) throw new StorageError('ALREADY_REMOVED', '文档已移除。');
+      this.owner.setSetting('document_trash', [removal, ...rows]);
+      if (identity) {
+        this.db.prepare('UPDATE assets SET fs_ino = ?, fingerprint = ? WHERE asset_id = ?')
+          .run(identity.fsIno, identity.fingerprint, assetId);
+      }
+      this.db
+        .prepare('UPDATE assets SET is_missing = 1, last_seen_at = ? WHERE asset_id = ?')
+        .run(now, assetId);
+      this.owner.appendActivity({
+        actor: 'user',
+        action: 'trash_vault_doc',
+        targetId: assetId,
+      });
+    });
   }
 
   upsertAssetState(input: {

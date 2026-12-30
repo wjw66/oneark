@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTrash } from '../modules/trash/useTrash';
 import { computed, ref, watch } from 'vue';
 import type {
   CaptureDigestRecord,
@@ -268,6 +269,7 @@ function previewSnippet(doc: WorkbenchDoc): string {
   if (!raw || raw === doc.title) return '';
   return raw.slice(0, 180) + (raw.length > 180 ? '…' : '');
 }
+const trash = useTrash();
 </script>
 
 <template>
@@ -554,7 +556,7 @@ function previewSnippet(doc: WorkbenchDoc): string {
                   {{ en ? 'Read original ›' : '查看原碎片 ›' }}
                 </button>
               </template>
-              <small v-else>{{ dig.captureAssetId }}</small>
+              <small v-else>{{ en ? 'Source removed or missing' : '来源已移除或缺失' }}</small>
             </div>
 
             <!-- 右侧：整合后目标文档与变化摘要 -->
@@ -593,6 +595,7 @@ function previewSnippet(doc: WorkbenchDoc): string {
           v-for="doc in activeTab === 'pending' ? visiblePendingDocs : visibleAllDocs"
           :key="doc.assetId"
           class="card inbox-card"
+          @contextmenu.prevent.stop="trash.menu($event, doc)"
         >
           <div class="inbox-card-top">
             <span class="inbox-kind-pill" :class="`k-${doc.captureKind || doc.fileTypeCode}`">
@@ -605,6 +608,7 @@ function previewSnippet(doc: WorkbenchDoc): string {
               {{ en ? 'Pending Dream' : '待 Dream 归类' }}
             </span>
             <time class="inbox-card-time">{{ formatDocTime(locale, doc) }}</time>
+            <button class="tiny doc-more" :aria-label="en ? 'More' : '更多操作'" @click.stop="trash.menu($event, doc)">•••</button>
           </div>
 
           <div class="inbox-card-body">

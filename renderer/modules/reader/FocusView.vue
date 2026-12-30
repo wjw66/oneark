@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTrash } from '../trash/useTrash';
 import FavoriteButton from '../favorites/FavoriteButton.vue';
 import { computed, nextTick, ref, watch } from 'vue';
 import ReadingOutline from './ReadingOutline.vue';
@@ -48,6 +49,8 @@ async function showHeader() {
   await nextTick();
   hideHeaderButton.value?.focus({ preventScroll: true });
 }
+const trash = useTrash();
+const briefDocument = computed(() => docs.value.find(doc => doc.relPath === currentBrief.value?.relPath));
 </script>
 
 <template>
@@ -130,6 +133,8 @@ async function showHeader() {
           <small v-else-if="currentPage.kind === 'document' && isPdfDoc && currentDoc">
             {{ currentDoc.title }} · {{ tr('reader.pdfPreview') }}
           </small>
+          <button v-if="currentPage.kind === 'document' && currentDoc" class="btn doc-more"
+            :aria-label="locale === 'en-US' ? 'More' : '更多操作'" @click="trash.menu($event, currentDoc)">•••</button>
           <FavoriteButton v-if="currentPage.kind === 'document' && currentDoc && props.model.favorites"
             :doc="currentDoc" :locale="locale" :model="props.model.favorites" />
           <button
@@ -161,6 +166,8 @@ async function showHeader() {
             {{ tr('capture.openLink') }}
           </button>
           <template v-if="currentPage.kind === 'brief' && currentBrief">
+            <button v-if="briefDocument" class="btn doc-more" :aria-label="locale === 'en-US' ? 'More' : '更多操作'"
+              @click="trash.menu($event, briefDocument)">•••</button>
             <span v-if="currentBrief.domainLabel" class="reader-meta-pill">
               {{ currentBrief.domainLabel }}
             </span>
@@ -282,7 +289,11 @@ async function showHeader() {
       <div
         v-else-if="currentPage.kind === 'document' && currentDoc"
         class="reader-stage"
-        :class="{ wide: layout.wide }"
+        :class="{
+          comfort: layout.widthMode === 'comfort',
+          wide: layout.widthMode === 'wide',
+          full: layout.widthMode === 'full',
+        }"
       >
         <div
           :ref="props.model.readerBodyRef"
@@ -449,7 +460,7 @@ async function showHeader() {
         </div>
         <div class="card">
           <template v-if="visiblePageFiles.length">
-            <div v-for="doc in visiblePageFiles" :key="doc.assetId" class="file-row">
+            <div v-for="doc in visiblePageFiles" :key="doc.assetId" @contextmenu.prevent.stop="trash.menu($event, doc)" class="file-row">
               <button class="file" :class="{ unread: doc.readStatus === 'unread' }" @click="openDoc(doc)">
                 <i aria-hidden="true" class="round" :class="docToneClass(doc.fileTypeCode)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path :d="ICON_PATHS.file" /></svg>

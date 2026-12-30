@@ -461,3 +461,193 @@ body.is-list-dragging * {
   flex: none;
 }
 
+/* ==========================================================================
+   子任务拖拽排序（整行原尺寸悬浮卡片 + 底部未选中变淡 + 圆环端点插入基准线）
+   ========================================================================== */
+.subtask-row,
+.tasks-sub-item {
+  position: relative;
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.subtask-drag-grip {
+  font-size: 11px;
+  line-height: 1;
+  color: #aeb8b1;
+  letter-spacing: -1px;
+  cursor: grab;
+  opacity: 0.38;
+  margin-left: -3px;
+  margin-right: -2px;
+  padding: 2px 1px;
+  flex: none;
+  user-select: none;
+  transition: opacity 0.14s ease, color 0.14s ease;
+}
+
+.subtask-row:hover .subtask-drag-grip,
+.tasks-sub-item:hover .subtask-drag-grip,
+.tasks-sub-item.selected .subtask-drag-grip {
+  opacity: 0.95;
+  color: #5a7067;
+}
+
+/* 1. 底部未选中兄弟项整体柔和变淡退后（不降低 .subtask-drop-line 本身的不透明度） */
+.subtasks-list.is-sorting > .subtask-row:not(.dragging),
+.tasks-row-children.is-sorting > .tasks-sub-item:not(.dragging) {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.subtasks-list.is-sorting > .subtask-row:not(.dragging) > :not(.subtask-drop-line),
+.tasks-row-children.is-sorting > .tasks-sub-item:not(.dragging) > :not(.subtask-drop-line) {
+  opacity: 0.38;
+  filter: saturate(0.8);
+  transition: opacity 150ms ease, filter 150ms ease;
+}
+
+/* 邻接插入线处的目标行轻微让位，营造磁吸落槽空间感 */
+.subtasks-list.is-sorting > .subtask-row.drop-before:not(.dragging),
+.tasks-row-children.is-sorting > .tasks-sub-item.drop-before:not(.dragging) {
+  transform: translateY(2px);
+}
+
+.subtasks-list.is-sorting > .subtask-row.drop-after:not(.dragging),
+.tasks-row-children.is-sorting > .tasks-sub-item.drop-after:not(.dragging) {
+  transform: translateY(-2px);
+}
+
+/* 2. 原位留出柔和虚线凹槽占位，配合上方整框悬浮形成“整张卡片被拎起”的物理感 */
+.subtask-row.dragging,
+.tasks-sub-item.dragging {
+  background: rgba(27, 96, 79, 0.035) !important;
+  box-shadow: inset 0 0 0 1px rgba(27, 96, 79, 0.22) !important;
+}
+
+.subtask-row.dragging > :not(.subtask-drop-line),
+.tasks-sub-item.dragging > :not(.subtask-drop-line) {
+  opacity: 0.06;
+}
+
+/* 3. 高对比翡翠绿插入基准线 + 左侧空心圆环端点（100% 不透明度，绝不被底行变淡削弱） */
+.subtask-drop-line {
+  position: absolute;
+  left: 8px;
+  right: 4px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--pine, #1b604f);
+  box-shadow:
+    0 0 0 1.5px var(--paper, #fffefa),
+    0 2px 8px rgba(27, 96, 79, 0.3);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.subtask-drop-line.is-before {
+  top: -3px;
+}
+
+.subtask-drop-line.is-after {
+  bottom: -3px;
+}
+
+.subtask-drop-line::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: var(--paper, #fffefa);
+  border: 2px solid var(--pine, #1b604f);
+  box-shadow: 0 1px 4px rgba(27, 96, 79, 0.25);
+}
+
+/* 4. 整一个子任务框原尺寸抬起悬浮跟手卡片 */
+@keyframes subtask-floating-lift {
+  from {
+    box-shadow: 0 4px 12px rgba(18, 46, 37, 0.08);
+  }
+  to {
+    box-shadow:
+      0 16px 34px rgba(18, 46, 37, 0.18),
+      0 4px 11px rgba(18, 46, 37, 0.09);
+  }
+}
+
+.subtask-floating-card {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: var(--paper, #fffefa);
+  border: 1.5px solid color-mix(in srgb, var(--pine, #1b604f) 42%, #cfe0d7);
+  box-shadow:
+    0 16px 34px rgba(18, 46, 37, 0.18),
+    0 4px 11px rgba(18, 46, 37, 0.09);
+  will-change: transform;
+  animation: subtask-floating-lift 130ms cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+
+.subtask-floating-card .subtask-drag-grip {
+  opacity: 1;
+  color: var(--pine, #1b604f);
+}
+
+.subtask-floating-card .check.small {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1.5px solid #929c94;
+  background: var(--paper, #fffefa);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.subtask-floating-card .check.small.checked {
+  background: var(--pine, #1b604f);
+  border-color: var(--pine, #1b604f);
+  color: #ffffff;
+}
+
+.subtask-floating-card .check.small svg {
+  width: 11px;
+  height: 11px;
+}
+
+.subtask-floating-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.subtask-floating-card .subtask-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink, #23352f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtask-floating-card.done .subtask-title {
+  text-decoration: line-through;
+  color: #84928b;
+}

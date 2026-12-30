@@ -167,6 +167,9 @@ export function useDocumentActions(options: {
   async function openDocById(docId: string): Promise<void> {
     const target = docs.value.find((d) => d.assetId === docId);
     if (target) await openDoc(target);
+    else if (snapshot.value?.documentTrash?.some(row => row.assetId === docId)) {
+      showNotice(locale.value === 'en-US' ? 'Source removed from OneArk.' : '来源已从 OneArk 移除。');
+    }
   }
 
   async function openDocExternally(relPath: string, useDefault = false): Promise<void> {
@@ -190,6 +193,8 @@ export function useDocumentActions(options: {
     const hit = docs.value.find((d) => d.relPath.replaceAll('\\', '/').replace(/^\/+/, '') === norm);
     if (hit) {
       void openDoc(hit);
+    } else if (snapshot.value?.documentTrash?.some(row => row.relPath === norm)) {
+      showNotice(locale.value === 'en-US' ? 'Source removed from OneArk.' : '来源已从 OneArk 移除。');
     } else if (!isDemo.value && norm) {
       void openDocExternally(norm);
     }

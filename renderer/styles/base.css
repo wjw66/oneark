@@ -199,6 +199,7 @@ aside#navigation footer button {
   white-space: nowrap;
 }
 
+aside#navigation #nav-trash[aria-current],
 nav button.active {
   background: #ffffffd6;
   color: #15493b;

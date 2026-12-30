@@ -31,7 +31,7 @@ html:has(.workspace[data-immersive]) {
 }
 
 .workspace.reader {
-  background: #f8f7f2;
+  background: var(--paper, #fffefa);
 }
 
 .workspace-chrome-static {
@@ -111,12 +111,12 @@ html:has(.workspace[data-immersive]) {
 }
 
 .workspace[data-immersive] .reader-toc {
-  --reader-toc-top: calc(var(--focus-chrome-h, 54px) + 28px);
-  transition: top 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  --reader-toc-top: var(--focus-chrome-h, 54px);
+  transition: top 180ms cubic-bezier(0.22, 1, 0.36, 1), height 180ms cubic-bezier(0.22, 1, 0.36, 1), max-height 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .workspace[data-immersive].focus-chrome-hidden .reader-toc {
-  --reader-toc-top: 28px;
+  --reader-toc-top: 0px;
 }
 
 .workspace-bar {
@@ -195,53 +195,60 @@ html:has(.workspace[data-immersive]) {
 }
 
 .reader-stage {
-  --reader-paper-target: clamp(840px, 72vw, 1560px);
+  --reader-paper-target: clamp(980px, 92%, 2160px);
   --reader-paper-width: var(--reader-paper-target);
-  --reader-toc-width: clamp(168px, 12.5vw, 240px);
+  --reader-toc-width: clamp(208px, 13.5vw, 248px);
   position: relative;
-  width: min(100% - clamp(32px, 3vw, 64px), 2480px);
-  margin: clamp(20px, 2.8vw, 38px) auto 72px;
+  width: 100%;
+  min-height: calc(100dvh - var(--focus-chrome-h, 54px));
+  margin: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   align-items: start;
 }
 
+.reader-stage.comfort {
+  --reader-paper-target: clamp(780px, 72%, 1320px);
+}
+
 .reader-stage.wide {
-  --reader-paper-target: clamp(980px, 86vw, 1960px);
+  --reader-paper-target: clamp(980px, 92%, 2160px);
+}
+
+.reader-stage.full {
+  --reader-paper-target: 100%;
 }
 
 @media (width > 1280px) {
   .reader-stage:has(> .reader-toc) {
-    --reader-col-gap: clamp(56px, 3.8vw, 68px);
-    /* Equal side columns keep the paper centred even when the outline is open, while preserving >=56px TOC gap. */
-    grid-template-columns:
-      minmax(var(--reader-toc-width), 1fr)
-      minmax(0, min(var(--reader-paper-target), calc(100% - 2 * var(--reader-toc-width) - 2 * var(--reader-col-gap))))
-      minmax(var(--reader-toc-width), 1fr);
-    column-gap: var(--reader-col-gap);
+    /* Obsidian-aligned 2-pane docked layout: 100% of left canvas belongs to reading prose, outline docks cleanly on right. */
+    grid-template-columns: minmax(0, 1fr) var(--reader-toc-width);
+    column-gap: 0;
   }
 
   .reader-stage:has(> .reader-toc) > .reader-paper {
-    grid-column: 2;
-    max-width: 100%;
+    grid-column: 1;
+    justify-self: center;
   }
 
   .reader-stage > .reader-toc {
-    grid-column: 3;
+    grid-column: 2;
     grid-row: 1;
-    justify-self: end;
+    justify-self: stretch;
   }
 }
 
 .reader-paper {
+  container-type: inline-size;
   width: 100%;
   max-width: var(--reader-paper-width);
   min-width: 0;
-  background: #fffefa;
-  border: 1px solid #e9ebe2;
-  border-radius: 18px;
-  padding: clamp(26px, 4vw, 48px) clamp(24px, 4.4vw, 56px) 56px;
-  box-shadow: 0 2px 18px #18362c07;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: clamp(26px, 3vw, 44px) clamp(22px, 3.2vw, 48px) 72px;
+  box-shadow: none;
 }
 
 .reader-header {
@@ -285,15 +292,17 @@ html:has(.workspace[data-immersive]) {
 }
 
 .reader-toc {
-  --reader-toc-top: 82px;
+  --reader-toc-top: 54px;
   position: sticky;
   top: var(--reader-toc-top);
   display: flex;
   flex-direction: column;
   width: var(--reader-toc-width);
-  max-height: calc(100dvh - var(--reader-toc-top) - 28px);
-  margin-block-start: 12px;
-  padding-inline-start: 12px;
+  height: calc(100dvh - var(--reader-toc-top));
+  max-height: calc(100dvh - var(--reader-toc-top));
+  margin: 0;
+  padding: 18px 12px 24px 14px;
+  background: color-mix(in srgb, var(--wash) 38%, var(--paper));
   border-inline-start: 1px solid var(--line);
 }
 
@@ -451,13 +460,13 @@ html:has(.workspace[data-immersive]) {
 }
 
 .workspace-body {
-  width: min(100% - 32px, clamp(960px, 76vw, 1560px));
-  margin: clamp(24px, 4vw, 56px) auto 48px;
+  width: min(100% - 32px, clamp(1040px, 88vw, 2120px));
+  margin: clamp(24px, 3.2vw, 48px) auto 48px;
   min-width: 0;
 }
 
 .workspace.reader .workspace-body {
-  width: min(100% - 36px, clamp(840px, 72vw, 1560px));
+  width: min(100% - 36px, clamp(980px, 88vw, 2120px));
 }
 
 .workspace-body h1 {

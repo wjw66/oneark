@@ -1,22 +1,28 @@
 /* ==========================================================================
    M1-10 · 文件空间（双栏暖纸目录树 + 筛选搜索 + 原地阅读）
    ========================================================================== */
+body.is-tree-resizing,
+body.is-tree-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
 main.is-files-view {
   height: 100dvh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding: 16px clamp(16px, 2.2vw, 32px) 14px;
+  padding: 10px clamp(10px, 1.2vw, 18px) 10px;
 }
 
 .is-mac.sidebar-hidden main.is-files-view {
-  padding-top: 38px;
+  padding-top: 34px;
 }
 
 .files-hub {
   display: grid;
-  grid-template-columns: 284px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: var(--files-tree-w, 248px) 10px minmax(0, 1fr);
+  gap: 0;
   flex: 1;
   min-height: 0;
   height: 100%;
@@ -28,6 +34,32 @@ main.is-files-view {
 
 .files-hub.tree-collapsed .files-tree-pane {
   display: none;
+}
+
+.files-tree-resizer {
+  position: relative;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.files-tree-resizer::after {
+  content: '';
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+
+.files-tree-resizer:hover::after,
+.files-hub.is-resizing .files-tree-resizer::after {
+  background: rgba(27, 96, 79, 0.42);
 }
 
 .files-tree-pane {
@@ -786,11 +818,54 @@ main.is-files-view {
   box-shadow: 0 8px 28px rgba(24, 42, 35, 0.1);
 }
 
-.files-prose-scroll {
+.files-reading-split {
   flex: 1;
-  overflow-y: auto;
-  padding: calc(var(--chrome-h, 108px) + 24px) clamp(20px, 3.2vw, 56px) 56px;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+@media (width > 1280px) {
+  .files-reading-split.has-toc {
+    grid-template-columns: minmax(0, 1fr) clamp(204px, 13vw, 238px);
+  }
+}
+
+.files-inline-toc {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: calc(var(--chrome-h, 108px) + 14px) 10px 18px 12px;
+  border-inline-start: 1px solid var(--line);
+  background: color-mix(in srgb, var(--wash) 38%, var(--paper));
+  overflow: hidden;
   transition: padding-top 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.files-main-pane.chrome-hidden .files-inline-toc,
+.files-main-pane.manual-chrome-hidden .files-inline-toc {
+  padding-top: 16px;
+}
+
+@media (max-width: 1280px) {
+  .files-inline-toc {
+    display: none;
+  }
+}
+
+.files-prose-scroll {
+  container-type: inline-size;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  padding: calc(var(--chrome-h, 108px) + 22px) clamp(20px, 2.4vw, 42px) 64px;
+  transition: padding-top 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.files-prose-scroll:has(> .files-prose-card.full) {
+  padding-inline: clamp(16px, 1.5vw, 28px);
 }
 
 .files-main-pane.manual-chrome-hidden .files-prose-scroll {
@@ -799,12 +874,20 @@ main.is-files-view {
 
 .files-prose-card {
   width: 100%;
-  max-width: clamp(820px, 88%, 1540px);
+  max-width: min(100%, 2240px);
   margin: 0 auto;
 }
 
+.files-prose-card.comfort {
+  max-width: clamp(760px, 76cqi, 1320px);
+}
+
 .files-prose-card.wide {
-  max-width: clamp(980px, 96%, 1960px);
+  max-width: min(100%, 2240px);
+}
+
+.files-prose-card.full {
+  max-width: 100%;
 }
 
 .files-doc-h1 {

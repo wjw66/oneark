@@ -650,6 +650,7 @@ export interface WorkbenchSnapshot {
   docs: WorkbenchDoc[];
   todos: WorkbenchTodo[];
   deletedTodos: WorkbenchTodo[];
+  documentTrash?: RemovedDocument[];
   reviews: WorkbenchReview[];
   briefs: WorkbenchBrief[];
   artifacts: WorkbenchArtifact[];
@@ -873,4 +874,114 @@ export interface CommandContext {
   requestId: string;
   actor: 'user' | 'cli' | 'system';
   expectedVersion?: number;
+}
+
+// M4-04 (022-document-editor): Obsidian-style hybrid editor & vault file lifecycle contracts
+export type DocEditorMode = 'read' | 'live' | 'split' | 'source';
+
+export interface CreateVaultDocInput {
+  dirRelPath?: string;
+  fileName: string;
+  ext?: 'md' | 'txt';
+  initialBody?: string;
+  autoRename?: boolean;
+}
+
+export interface CreateVaultFolderInput {
+  parentRelPath?: string;
+  folderName: string;
+}
+
+export interface CreateVaultFolderResult {
+  relPath: string;
+  containers: DirectoryContainer[];
+}
+
+export interface DocConflictPayload {
+  diskContent: string;
+  diskMtimeMs: number;
+  diskHash: string;
+}
+
+export interface SaveVaultDocInput {
+  assetId: string;
+  content: string;
+  expectedMtimeMs?: number;
+  expectedHash?: string;
+  sessionBaselineHash?: string;
+  forceOverwrite?: boolean;
+}
+
+export interface SaveVaultDocResult {
+  saved: boolean;
+  doc: WorkbenchDoc;
+  sha256: string;
+  sessionBaselineHash: string;
+  conflict?: DocConflictPayload;
+}
+
+export interface RestoreDocRevisionInput {
+  assetId: string;
+  revisionHash: string;
+}
+
+export interface ToggleDocTaskInput {
+  assetId: string;
+  taskIndex: number;
+  checked: boolean;
+  expectedMtimeMs?: number;
+  expectedHash?: string;
+}
+
+export interface RenameVaultDocInput {
+  assetId: string;
+  newName: string;
+  targetDirRelPath?: string;
+}
+
+export interface RenameVaultFolderInput {
+  folderRelPath: string;
+  newFolderName: string;
+}
+
+export interface RenameVaultFolderResult {
+  oldRelPath: string;
+  newRelPath: string;
+  movedCount: number;
+  renamed: VaultRenamedAsset[];
+  containers: DirectoryContainer[];
+}
+
+export interface RemovedDocument {
+  assetId: string;
+  title: string;
+  relPath: string;
+  isInbox: boolean;
+  removedAt: string;
+  local: boolean;
+  cleared?: boolean;
+}
+
+export interface RemovalPreview {
+  token?: string;
+  reason?: string;
+}
+
+export interface TrashVaultDocResult {
+  assetId: string;
+  relPath: string;
+  revisionHash: string;
+  containers: DirectoryContainer[];
+}
+
+export interface SavePastedImageInput {
+  docAssetId: string;
+  dataUrl: string;
+  mimeType?: string;
+}
+
+export interface SavePastedImageResult {
+  markdownRelPath: string;
+  vaultRelPath: string;
+  imageDoc: WorkbenchDoc;
 }

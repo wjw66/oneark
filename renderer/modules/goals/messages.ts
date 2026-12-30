@@ -13,7 +13,7 @@ const labels = {
   'goals.changeReason': ['调整依据', 'Reason for this change'],
   'goals.findDocument': ['搜索 Markdown 文档', 'Search Markdown documents'],
   'goals.documentPlaceholder': ['选择文档', 'Select document'],
-  'goals.missingDocument': ['原文暂不可用', 'Source unavailable'],
+  'goals.missingDocument': ['来源已移除或缺失', 'Source removed or missing'],
   'goals.edit': ['编辑', 'Edit'],
   'goals.cancel': ['取消', 'Cancel'],
   'goals.remove': ['移除', 'Remove'],

@@ -65,6 +65,8 @@ export function useWorkbench() {
   const sampleDay = computed(() => snapshot.value?.sampleDay ?? '2026-12-13');
 
   const containers = computed<DirectoryContainer[]>(() => snapshot.value?.containers ?? []);
+  const documentTrash = computed(() => snapshot.value?.documentTrash ?? []);
+  const removedIds = computed(() => new Set(documentTrash.value.map(row => row.assetId)));
   const docs = computed(() => snapshot.value?.docs ?? []);
   const rawBriefs = computed(() => snapshot.value?.briefs ?? []);
   const vaultPath = computed(() => workspace.value?.vaultPath);
@@ -134,7 +136,7 @@ export function useWorkbench() {
     onGlobalDragGuard,
   } = shell;
 
-  const favorites = useFavorites(workspace, locale, showNotice);
+  const favorites = useFavorites(workspace, locale, showNotice, removedIds);
 
   const search = useSearch({ currentPage, showNotice });
   const {
@@ -265,6 +267,7 @@ export function useWorkbench() {
     handleAddSubtask,
     handleToggleSubtask,
     handleDeleteSubtask,
+    handleReorderSubtasks,
     handleAttachTodoAsSubtask,
     handleToggleTodo,
   } = tasks;
@@ -303,7 +306,8 @@ export function useWorkbench() {
   } = reviewState;
 
   const reviews = computed(() => allReviews.value.filter((r) => r.status === 'pending'));
-  const artifacts = computed(() => activitySnapshot.value?.artifacts ?? snapshot.value?.artifacts ?? []);
+  const artifacts = computed(() => (activitySnapshot.value?.artifacts ?? snapshot.value?.artifacts ?? [])
+    .filter(item => !removedIds.value.has(item.targetDocId)));
   const memoryReviews = computed(() =>
     allReviews.value.filter((r) => r.categoryCode === 'memory' || r.operation === 'update_memory'),
   );
@@ -923,7 +927,19 @@ export function useWorkbench() {
     window.removeEventListener('message', onReaderIframeMessage);
   });
 
+  function onDocumentRemoved(doc: WorkbenchDoc) {
+    const briefIds = new Set(rawBriefs.value.filter(b => b.relPath === doc.relPath).map(b => b.briefId));
+    for (const tab of [...readerTabs.tabs.value]) {
+      if (tab.docId === doc.assetId || (tab.briefId && briefIds.has(tab.briefId))) readerTabs.closeTab(tab.tabId);
+    }
+    pageStack.value = pageStack.value.filter(page => page.docId !== doc.assetId && !briefIds.has(page.briefId ?? ''));
+    closeSearch();
+    frozenReaderDoc.value = null;
+    externalChangeNotice.value = null;
+  }
+
   return {
+    documentTrash, onDocumentRemoved,
     favorites,
     openFavorite,
     openFavoriteLink,
@@ -996,6 +1012,7 @@ export function useWorkbench() {
     handleAddSubtask,
     handleToggleSubtask,
     handleDeleteSubtask,
+    handleReorderSubtasks,
     handleAttachTodoAsSubtask,
     handleToggleTodo,
     inboxDocs,

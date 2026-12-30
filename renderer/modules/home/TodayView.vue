@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTrash } from '../trash/useTrash';
 import { formatDocTime, labelContainer, labelFileType, labelFilter } from '../../i18n';
 import { ICON_PATHS } from '../../icons';
 
@@ -17,6 +18,7 @@ const {
     availableFileTypes, hasActiveFileFilter, filteredDocsAll, unreadCountInScope, visibleHomeDocs,
     resetFileFilters,
 } = props.model;
+const trash = useTrash();
 </script>
 
 <template>
@@ -320,7 +322,7 @@ const {
 
             <div id="filelist">
               <template v-if="visibleHomeDocs.length">
-                <div v-for="doc in visibleHomeDocs" :key="doc.assetId" class="file-row">
+                <div v-for="doc in visibleHomeDocs" :key="doc.assetId" @contextmenu.prevent.stop="trash.menu($event, doc)" class="file-row">
                   <button
                     class="file"
                     :class="{ unread: doc.readStatus === 'unread' }"

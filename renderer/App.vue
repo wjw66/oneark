@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import TrashWorkspace from './modules/trash/TrashWorkspace.vue';
+import RemovalDialog from './modules/trash/RemovalDialog.vue';
+import { trashKey } from './modules/trash/useTrash';
+import { provide, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import FavoritesWorkspace from './modules/favorites/FavoritesWorkspace.vue';
 import GoalsWorkspace from './modules/goals/GoalsWorkspace.vue';
 import ActivityWorkspace from './components/ActivityWorkspace.vue';
@@ -25,7 +28,7 @@ import WorkbenchDialogs from './modules/dialogs/WorkbenchDialogs.vue';
 import NavigationRail from './modules/navigation/NavigationRail.vue';
 import { useWorkbench } from './app/useWorkbench';
 const {
-    loading, busy, rescanning, menuOpen, activePrimaryView, filesInitialFolder, sidebarHidden,
+    documentTrash, onDocumentRemoved, loading, busy, rescanning, menuOpen, activePrimaryView, filesInitialFolder, sidebarHidden,
     toggleSidebarVisibility, switchPrimaryView, notificationStatus, activeReminders, currentPage,
     selectedTaskId, notice, locale, isMac, workspace, workspaceError, isReadOnlyVault, isDemo,
     sampleDay, effectiveDisplayName, containers, docs, todos, projectSuggestions, goalOverview,
@@ -36,7 +39,7 @@ const {
     readerTabs, syncFocusPageWithTab,
     handleChooseRealVault, handleSwitchToDemo, deletedTodos, handleCreateTodoDirect, handleUpdateTodo,
     handleDeferTodo, handleDeleteTodo, handleRestoreTodo, requestPurgeTodo, requestEmptyTrash,
-    handleCreateParentTodo, handlePromoteSubtask, handleAddSubtask, handleToggleSubtask, handleDeleteSubtask,
+    handleCreateParentTodo, handlePromoteSubtask, handleAddSubtask, handleToggleSubtask, handleDeleteSubtask, handleReorderSubtasks,
     handleAttachTodoAsSubtask, handleToggleTodo, inboxDocs, inboxInitialTab, personalMemory, memoryLoading,
     loadPersonalMemory, handleSaveMemoryBlock, allReviews, activitySnapshot, captureDigests, captureDigestsLoading, memoryReviews,
     reviewsLoading, activityLoading, reviewBusy, selectedReviewId, inboxPendingCount, pendingOrConflictCount, artifacts,
@@ -45,6 +48,14 @@ const {
     handleUpdateCaptureDigestStatus, handleConvertCaptureToTodo, todayView, searchOverlay, focusView,
     workbenchDialogs, navigationRail, favorites, openFavorite, openFavoriteLink, queueingFavorite, queueFavoriteCapture,
 } = useWorkbench();
+const removal = ref<InstanceType<typeof RemovalDialog>>();
+const trashTasksFirst = ref(false);
+provide(trashKey, {
+  rows: documentTrash,
+  menu: (event, doc) => void removal.value?.menu(event, doc),
+  restore: id => void removal.value?.restore(id),
+});
+watch(activePrimaryView, view => { if (view !== 'trash') trashTasksFirst.value = false; });
 const reviewProjectKey = ref('');
 const reviewDate = ref('');
 const readingRequest = ref<{ id: string; attemptId?: string } | null>(null);
@@ -150,7 +161,13 @@ function openReadingReview(link: ReadingReviewLink) {
         </div>
       </div>
 
-      <template v-if="activePrimaryView === 'tasks'">
+      <TrashWorkspace v-if="activePrimaryView === 'trash'" :key="workspace?.workspaceId" :deleted-todos="deletedTodos"
+        :locale="locale" :tasks-first="trashTasksFirst" :read-only="isReadOnlyVault" @refresh="loadAll"
+        @restore="handleRestoreTodo" @purge="requestPurgeTodo" @empty-trash="requestEmptyTrash">
+        <button id="hamb" class="tiny" aria-label="Navigation" @click="menuOpen = !menuOpen">☰</button>
+        <button v-if="sidebarHidden" class="sidebar-reopen-btn" :aria-label="tr('sidebar.show')" @click="toggleSidebarVisibility">☰</button>
+      </TrashWorkspace>
+      <template v-else-if="activePrimaryView === 'tasks'">
         <div v-if="loading" class="card">Loading local SQLite dual-DB…</div>
         <TasksWorkspace
           v-else
@@ -167,15 +184,14 @@ function openReadingReview(link: ReadingReviewLink) {
           @toggle="handleToggleTodo"
           @defer="handleDeferTodo"
           @delete="handleDeleteTodo"
-          @restore="handleRestoreTodo"
-          @purge="requestPurgeTodo"
-          @empty-trash="requestEmptyTrash"
+          @open-trash="trashTasksFirst = true; switchPrimaryView('trash')"
           @add-subtask="handleAddSubtask"
           @attach-subtask="handleAttachTodoAsSubtask"
           @create-parent="handleCreateParentTodo"
           @promote-subtask="handlePromoteSubtask"
           @toggle-subtask="handleToggleSubtask"
           @delete-subtask="handleDeleteSubtask"
+          @reorder-subtasks="handleReorderSubtasks"
           @open-new-task-modal="openModal('newTask')"
           @test-notification="handleTestNotification"
           @open-notification-settings="handleOpenNotificationSettings"
@@ -484,6 +500,8 @@ function openReadingReview(link: ReadingReviewLink) {
       </div>
     </main>
 
+    <RemovalDialog :key="workspace?.workspaceId" ref="removal" :en="locale === 'en-US'" :read-only="isReadOnlyVault"
+      :refresh="loadAll" :notify="showNotice" @removed="onDocumentRemoved" />
     <SearchOverlay :model="searchOverlay" />
     <FocusView :model="focusView" />
     <WorkbenchDialogs :model="workbenchDialogs" />

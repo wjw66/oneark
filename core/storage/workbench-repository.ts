@@ -130,6 +130,7 @@ export class WorkbenchQueries {
       docs: this.owner.listDocs(includeBody),
       todos: this.owner.listTodos(),
       deletedTodos: this.owner.listDeletedTodos(),
+      documentTrash: this.owner.assets.documentTrash(),
       reviews: this.listPendingReviews(),
       briefs,
       artifacts,

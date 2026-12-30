@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTrash } from '../trash/useTrash';
 import { formatDocTime } from '../../i18n';
 import { ICON_PATHS } from '../../icons';
 
@@ -9,6 +10,7 @@ const {
     openDoc, searchOpen, searchQuery, searchIncludeArchived, searchResults, searchInputRef,
     lookupStyle, activeSearchHits, archivedSearchHits, handleSearchKeydown,
 } = props.model;
+const trash = useTrash();
 </script>
 
 <template>
@@ -51,7 +53,7 @@ const {
       <div id="hits" aria-live="polite">
         <template v-if="!searchQuery.trim()">
           <h3>{{ tr('search.recent') }}</h3>
-          <div v-for="doc in searchResults.docs" :key="doc.assetId" class="file-row">
+          <div v-for="doc in searchResults.docs" :key="doc.assetId" @contextmenu.prevent.stop="trash.menu($event, doc)" class="file-row">
             <button class="file" :class="{ unread: doc.readStatus === 'unread' }" @click="openDoc(doc)">
               <i aria-hidden="true" class="round" :class="docToneClass(doc.fileTypeCode)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path :d="ICON_PATHS.file" /></svg>
@@ -75,7 +77,7 @@ const {
                   : tr('search.filesGroup', { n: activeSearchHits.length })
               }}
             </h3>
-            <div v-for="hit in activeSearchHits" :key="hit.doc.assetId" class="file-row">
+            <div v-for="hit in activeSearchHits" :key="hit.doc.assetId" @contextmenu.prevent.stop="trash.menu($event, hit.doc)" class="file-row">
               <button
                 class="file"
                 :class="{ unread: hit.doc.readStatus === 'unread' }"
@@ -106,7 +108,7 @@ const {
 
           <template v-if="archivedSearchHits.length">
             <h3 data-group="archived">{{ tr('search.archivedGroup', { n: archivedSearchHits.length }) }}</h3>
-            <div v-for="hit in archivedSearchHits" :key="hit.doc.assetId" class="file-row archived-hit">
+            <div v-for="hit in archivedSearchHits" :key="hit.doc.assetId" @contextmenu.prevent.stop="trash.menu($event, hit.doc)" class="file-row archived-hit">
               <button
                 class="file"
                 :class="{ unread: hit.doc.readStatus === 'unread' }"

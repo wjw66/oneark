@@ -483,6 +483,7 @@ export class DreamRepository {
         `SELECT artifact_id, title, subtitle, icon_name, tone_code, target_doc_id,
                 run_id, rel_path, source_ids_json, is_agent_generated, created_at
          FROM artifacts
+         WHERE NOT EXISTS (SELECT 1 FROM assets a WHERE a.asset_id = artifacts.target_doc_id AND a.is_missing = 1)
          ORDER BY COALESCE(NULLIF(created_at, ''), '0') DESC, sort_order ASC`,
       )
       .all() as Array<{

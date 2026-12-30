@@ -45,6 +45,7 @@ export interface PersistedAssetRecord {
   hasBody?: boolean;
   isInbox: boolean;
   isMissing: boolean;
+  excluded?: boolean;
   firstSeenAt: string;
   lastSeenAt: string;
   displayTimeHint?: string;
@@ -230,13 +231,16 @@ export class DataDb {
   deleteSubtask(...args: Parameters<TaskRepository['deleteSubtask']>) {
     return this.transaction(() => this.tasks.deleteSubtask(...args));
   }
+  reorderSubtasks(...args: Parameters<TaskRepository['reorderSubtasks']>) {
+    return this.transaction(() => this.tasks.reorderSubtasks(...args));
+  }
   attachTodoAsSubtask(...args: Parameters<TaskRepository['attachTodoAsSubtask']>) {
     return this.transaction(() => this.tasks.attachTodoAsSubtask(...args));
   }
   claimDueReminders(...args: Parameters<TaskRepository['claimDueReminders']>) {
     return this.transaction(() => this.tasks.claimDueReminders(...args));
   }
-  private readonly assets: AssetRepository;
+  readonly assets: AssetRepository;
   listDiskAssets(...args: Parameters<AssetRepository['listDiskAssets']>) {
     return this.assets.listDiskAssets(...args);
   }

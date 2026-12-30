@@ -445,6 +445,7 @@ export class CaptureService {
         if (dataDb.isClosed() || indexDb.isClosed()) return;
         try {
           for (const doc of docs) {
+            if (!dataDb.getDocPreviewMeta(doc.assetId)) continue;
             indexDb.upsertDocument({
               ...doc,
               fileType: doc.fileTypeCode,

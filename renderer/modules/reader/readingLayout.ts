@@ -1,19 +1,42 @@
 import { computed, nextTick, shallowRef, watch, type Ref } from 'vue';
 
 const key = 'oneark.reader.layout';
-const defaults = { size: 17, leading: 1.85, serif: false, wide: false };
-type Layout = typeof defaults;
+export const WIDTH_MODES = ['comfort', 'wide', 'full'] as const;
+export type ReaderWidthMode = (typeof WIDTH_MODES)[number];
 
-function normalize(value: Partial<Layout>): Layout {
+export interface Layout {
+  size: number;
+  leading: number;
+  serif: boolean;
+  wide: boolean;
+  widthMode: ReaderWidthMode;
+}
+
+const defaults: Layout = {
+  size: 17,
+  leading: 1.85,
+  serif: false,
+  wide: true,
+  widthMode: 'wide',
+};
+
+function normalize(value: Partial<Layout> & { widthMode?: unknown }): Layout {
+  let widthMode: ReaderWidthMode = defaults.widthMode;
+  if (value.widthMode === 'comfort' || value.widthMode === 'wide' || value.widthMode === 'full') {
+    widthMode = value.widthMode;
+  } else if (value.wide === true) {
+    widthMode = 'wide';
+  }
   return {
-    size: Number.isInteger(value.size) ? Math.max(14, Math.min(24, value.size!)) : defaults.size,
-    leading: [1.65, 1.85, 2.1].find(n => n === value.leading) ?? defaults.leading,
+    size: Number.isInteger(value.size) ? Math.max(14, Math.min(28, value.size!)) : defaults.size,
+    leading: [1.65, 1.85, 2.1].find((n) => n === value.leading) ?? defaults.leading,
     serif: value.serif === true,
-    wide: value.wide === true,
+    wide: widthMode !== 'comfort',
+    widthMode,
   };
 }
 
-function restore() {
+function restore(): Layout {
   try {
     return normalize(JSON.parse(localStorage.getItem(key) || '{}'));
   } catch {
@@ -23,13 +46,28 @@ function restore() {
 
 export const layout = shallowRef<Layout>(restore());
 
-export function setLayout(change: Partial<Layout> = defaults) {
-  layout.value = normalize({ ...layout.value, ...change });
+export function setLayout(change?: Partial<Layout>) {
+  if (!change) {
+    layout.value = { ...defaults };
+  } else {
+    const merged: Partial<Layout> = { ...layout.value, ...change };
+    if (change.widthMode === undefined && typeof change.wide === 'boolean') {
+      merged.widthMode = change.wide ? 'wide' : 'comfort';
+    }
+    layout.value = normalize(merged);
+  }
   try {
     localStorage.setItem(key, JSON.stringify(layout.value));
   } catch {
     // Private windows can still adjust the layout in memory.
   }
+}
+
+export function cycleWidthMode(): ReaderWidthMode {
+  const cur = layout.value.widthMode;
+  const next: ReaderWidthMode = cur === 'wide' ? 'full' : cur === 'full' ? 'comfort' : 'wide';
+  setLayout({ widthMode: next });
+  return next;
 }
 
 export const readingStyle = computed(() => ({

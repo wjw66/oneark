@@ -253,6 +253,7 @@ const CALLOUT_LABELS: Record<string, { kind: string; zh: string; en: string }> =
 export interface ParseMarkdownOptions {
   resolveImageSrc?: (href: string) => string | null;
   resolveLinkStatus?: (href: string, kind: 'internal' | 'wiki') => 'resolved' | 'folder' | 'missing';
+  interactiveTasks?: boolean;
 }
 
 export function parseRichMarkdown(
@@ -276,6 +277,7 @@ export function parseRichMarkdown(
   const usedSections = new Set<string>();
   const headings: MarkdownHeading[] = [];
   let headingSeq = 0;
+  let taskItemSeq = 0;
   let hasMermaid = false;
   let insideLink = false;
 
@@ -283,6 +285,11 @@ export function parseRichMarkdown(
     gfm: true,
     breaks: true,
     renderer: {
+      checkbox({ checked }) {
+        const idx = taskItemSeq++;
+        const interactive = Boolean(options?.interactiveTasks);
+        return `<input type="checkbox" class="md-task-checkbox" data-task-index="${idx}"${checked ? ' checked' : ''}${interactive ? '' : ' disabled'} /> `;
+      },
       html(token) {
         // Allow harmless inline <br> line breaks (commonly used inside Markdown tables); escape everything else.
         if (/^<br\s*\/?>$/i.test(token.text.trim())) {

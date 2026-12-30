@@ -525,3 +525,84 @@ test('M1-08: soft-delete trash, keepSubtasks promotion, lossless restore across 
     fs.rmSync(vault, { recursive: true, force: true });
   }
 });
+
+test('Subtask drag-and-drop reorder persists across restart, Trash restore, and ignores invalid/foreign IDs', () => {
+  const { executeTask } = require('../../dist/core/modules/tasks/service.js');
+  const vault = makeTempDir('oneark-subtask-reorder-');
+  const store = new WorkspaceStore();
+  try {
+    store.open(vault, 'real');
+    const parent = store.createTodo({ title: '发布前回归核对', priority: 'P1' });
+    const otherParent = store.createTodo({ title: '另一独立父任务' });
+    const withForeign = store.addSubtask(otherParent.taskId, '异父子任务');
+    const foreignSubId = withForeign.subtasks[0].subtaskId;
+
+    store.addSubtask(parent.taskId, '第一项：检查构建');
+    store.addSubtask(parent.taskId, '第二项：执行单测');
+    const populated = store.addSubtask(parent.taskId, '第三项：窗口验收');
+    assert.deepEqual(
+      populated.subtasks.map((s) => s.title),
+      ['第一项：检查构建', '第二项：执行单测', '第三项：窗口验收'],
+    );
+    const [id1, id2, id3] = populated.subtasks.map((s) => s.subtaskId);
+
+    // 1. Reorder via executeTask service command (including bogus/foreign IDs and omitting id2 to verify lossless tail append)
+    const workspaceId = store.getDataDb().getWorkspaceId();
+    const reorderedViaCmd = executeTask(
+      store.getDataDb(),
+      { workspaceId, requestId: 'req-reorder-1', actor: 'user' },
+      'reorder-subtasks',
+      {
+        taskId: parent.taskId,
+        orderedSubtaskIds: [id3, 'non-existent-sub', foreignSubId, id1, id3],
+      },
+    );
+    assert.deepEqual(
+      reorderedViaCmd.subtasks.map((s) => s.subtaskId),
+      [id3, id1, id2],
+      'Expected [id3, id1] followed by omitted sibling [id2], ignoring unknown/foreign/duplicate IDs',
+    );
+    assert.deepEqual(
+      reorderedViaCmd.subtasks.map((s) => s.sortOrder),
+      [10, 20, 30],
+    );
+    // Foreign parent subtask must remain untouched
+    assert.equal(store.getDataDb().getTodoById(otherParent.taskId)?.subtasks[0]?.subtaskId, foreignSubId);
+
+    // 2. Reorder again via WorkspaceStore.reorderSubtasks -> [id2, id3, id1] and subsequently toggle a reordered child
+    const reordered2 = store.reorderSubtasks(parent.taskId, [id2, id3, id1]);
+    assert.deepEqual(
+      reordered2.subtasks.map((s) => s.title),
+      ['第二项：执行单测', '第三项：窗口验收', '第一项：检查构建'],
+    );
+    const afterToggle = store.toggleSubtask(id3);
+    assert.equal(afterToggle.subtasks[1].subtaskId, id3);
+    assert.equal(afterToggle.subtasks[1].done, true);
+
+    // 3. Survives database close + reopen
+    store.close();
+    store.open(vault, 'real');
+    const afterReopen = store.getWorkbenchSnapshot().todos.find((t) => t.taskId === parent.taskId);
+    assert.ok(afterReopen);
+    assert.deepEqual(
+      afterReopen.subtasks.map((s) => s.title),
+      ['第二项：执行单测', '第三项：窗口验收', '第一项：检查构建'],
+    );
+
+    // 4. Survives parent soft-delete to Trash & lossless restore
+    store.deleteTodo(parent.taskId, { keepSubtasks: false });
+    const inTrash = store.getWorkbenchSnapshot().deletedTodos.find((t) => t.taskId === parent.taskId);
+    assert.deepEqual(
+      inTrash?.subtasks.map((s) => s.title),
+      ['第二项：执行单测', '第三项：窗口验收', '第一项：检查构建'],
+    );
+    const restored = store.restoreTodo(parent.taskId);
+    assert.deepEqual(
+      restored.subtasks.map((s) => s.title),
+      ['第二项：执行单测', '第三项：窗口验收', '第一项：检查构建'],
+    );
+  } finally {
+    store.close();
+    fs.rmSync(vault, { recursive: true, force: true });
+  }
+});
