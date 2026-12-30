@@ -487,6 +487,8 @@ async function verify() {
   await run(referenceButton + '.click()');
   await verifyChecklist('.files-prose-card .md-prose');
   await viewport(1920, 1080);
+  // 侧栏收起会过渡 180ms，窗口切换尺寸后须等内容区归位再检查正文宽度。
+  await wait("document.querySelector('.sidebar-hidden main.is-files-view')?.getBoundingClientRect().left === 0");
   const files1080Width = await run("document.querySelector('.files-prose-card').getBoundingClientRect().width");
   assert.ok(files1080Width >= 1450, 'Files inline reader must scale generously on 27-inch 4K@2x (1920px): ' + files1080Width);
   await viewport(2560, 1440);
